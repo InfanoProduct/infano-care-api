@@ -5,10 +5,20 @@ import rateLimit from "express-rate-limit";
 
 const router = Router();
 
+const isProd = process.env.NODE_ENV === "production";
+
 const otpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // Increased for development testing
+  max: isProd ? 15 : 100,
   message: { error: "Too many OTP requests. Please try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const otpVerifyLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: isProd ? 10 : 50,
+  message: { error: "Too many verification attempts. Please try again in 15 minutes." },
   standardHeaders: true,
   legacyHeaders: false,
 });
@@ -44,10 +54,10 @@ const otpLimiter = rateLimit({
  *       400:
  *         description: Invalid phone number.
  */
-router.post("/otp/send",          otpLimiter, AuthController.sendOtp);
-router.post("/otp/verify",        otpLimiter, AuthController.verifyOtp);
-router.post("/otp/send-email",    otpLimiter, AuthController.sendEmailOtp);
-router.post("/otp/verify-email",  otpLimiter, AuthController.verifyEmailOtp);
+router.post("/otp/send",          otpLimiter,       AuthController.sendOtp);
+router.post("/otp/verify",        otpVerifyLimiter, AuthController.verifyOtp);
+router.post("/otp/send-email",    otpLimiter,       AuthController.sendEmailOtp);
+router.post("/otp/verify-email",  otpVerifyLimiter, AuthController.verifyEmailOtp);
 router.post("/login",             AuthController.login);
 router.post("/admin/login",       AuthController.adminLogin);
 router.post("/refresh",           AuthController.refresh);

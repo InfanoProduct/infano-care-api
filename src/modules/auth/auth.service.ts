@@ -9,9 +9,14 @@ import { AppError } from "../../common/middleware/errorHandler.js";
 import { logger } from "../../config/logger.js";
 import { normalizePhone } from "../../common/utils/phone.js";
 
-const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "infano_refresh_secret_dev";
-const JWT_TEMP_SECRET = process.env.JWT_TEMP_SECRET || "infano_temp_secret_dev";
+const isProd = process.env.NODE_ENV === "production";
+const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || (isProd ? "" : "infano_access_secret_dev");
+const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || (isProd ? "" : "infano_refresh_secret_dev");
+const JWT_TEMP_SECRET = process.env.JWT_TEMP_SECRET || (isProd ? "" : "infano_temp_secret_dev");
+
+if (isProd && (!JWT_ACCESS_SECRET || !JWT_REFRESH_SECRET || !JWT_TEMP_SECRET)) {
+  throw new Error("Missing required JWT secret environment variables in production.");
+}
 
 const OTP_TTL_SECONDS = 10 * 60;   // 10 min
 const OTP_RATE_LIMIT = 3;         // max attempts per window
@@ -117,6 +122,23 @@ export class AuthService {
       return;
     }
 
+    // 3b. Redis per-phone cooldown & send cap (protects unregistered numbers from SMS bombing)
+    const cooldownKey = `otp:cooldown:${finalPhone}`;
+    const inCooldown = await redis.get(cooldownKey).catch(() => null);
+    if (inCooldown) {
+      throw new AppError("Please wait 30 seconds before requesting another OTP.", 429);
+    }
+    const sendCountKey = `otp:send_count:${finalPhone}`;
+    const sendCount = await redis.incr(sendCountKey).catch(() => 1);
+    if (sendCount === 1) {
+      await redis.expire(sendCountKey, OTP_RATE_WINDOW_SEC).catch(() => {});
+    }
+    if (sendCount > 5) {
+      throw new AppError("Too many OTP requests for this number. Please try again in 15 minutes.", 429);
+    }
+    await redis.setex(cooldownKey, 30, "1").catch(() => {});
+    await redis.del(`otp:verify_fail:${finalPhone}`).catch(() => {});
+
     // 4. Rule 3: Rate Limiting (1-minute cooldown + 5 retries in 24h)
     const now = new Date();
     if (user) {
@@ -208,17 +230,43 @@ export class AuthService {
 
     const isTest = user?.isTestNumber === true;
 
-    // 1. Test Number -> Allow ANY OTP or 0000
+    if (!/^\d{4}$/.test(String(otp || "").trim())) {
+      throw new AppError("Please enter a valid 4-digit OTP.", 400);
+    }
+
+    const failKey = `otp:verify_fail:${finalPhone}`;
+    const failCount = Number((await redis.get(failKey).catch(() => 0)) || 0);
+    if (failCount >= 5) {
+      await redis.del(`otp:${finalPhone}`).catch(() => {});
+      throw new AppError("Too many failed OTP attempts. Please request a new OTP.", 429);
+    }
+
+    const recordVerifyFailure = async () => {
+      const nextFails = await redis.incr(failKey).catch(() => 1);
+      if (nextFails === 1) {
+        await redis.expire(failKey, OTP_TTL_SECONDS).catch(() => {});
+      }
+    };
+
+    // 1. Test Number -> Require exact 0000 OTP
     if (isTest) {
-      logger.info({ phone: finalPhone }, "[AUTH] Test number detected - allowing OTP verification (default 0000)");
-      // Bypass external verification for test users
+      if (otp !== "0000") {
+        await recordVerifyFailure();
+        throw new AppError("Invalid OTP. Please try again.", 400);
+      }
+      logger.info({ phone: finalPhone }, "[AUTH] Test number verified with 0000");
     } else if (process.env.SMS_PROVIDER === "mock") {
       const storedHash = await redis.get(`otp:${finalPhone}`);
       if (!storedHash || storedHash !== hashOtp(otp)) {
+        await recordVerifyFailure();
         throw new AppError("Invalid OTP. Please try again.", 400);
       }
     } else {
-      const apiKey = process.env.TWOFACTOR_API_KEY || "29813cba-6fdc-11ef-8b17-0200cd936042";
+      const apiKey = process.env.TWOFACTOR_API_KEY;
+      if (!apiKey) {
+        logger.error("[AUTH] TWOFACTOR_API_KEY is missing");
+        throw new AppError("SMS verification service is not configured.", 500);
+      }
       const mobile = finalPhone.replace("+", "");
       const encodedPhone = encodeURIComponent(mobile);
       const verifyUrl = `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY3/${encodedPhone}/${otp}`;
@@ -226,9 +274,12 @@ export class AuthService {
       const res = await fetch(verifyUrl);
       const data = await res.json() as any;
       if (data.Status !== "Success") {
+        await recordVerifyFailure();
         throw new AppError("OTP Authentication failed. Please retry...", 400);
       }
     }
+
+    await redis.del(failKey).catch(() => {});
 
     // OTP verified successfully (or bypassed for test)
     if (user) {
