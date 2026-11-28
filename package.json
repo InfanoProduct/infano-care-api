@@ -14,7 +14,8 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "seed:lms": "tsx --env-file=.env src/modules/lms/lms.seed.ts",
-    "seed:course": "tsx --env-file=.env src/modules/course/course.seed.ts"
+    "seed:course": "tsx --env-file=.env src/modules/course/course.seed.ts",
+    "seed:products": "tsx --env-file=.env src/modules/shop/products.seed.ts"
   },
   "dependencies": {
     "@paypal/paypal-server-sdk": "^2.5.0",

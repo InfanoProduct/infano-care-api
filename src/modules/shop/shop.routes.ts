@@ -29,23 +29,26 @@ const couponLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+router.get("/products", ShopController.getProducts);
+router.get("/products/:id", ShopController.getProduct);
+
 /**
  * @openapi
  * /shop/books:
  *   get:
- *     summary: Get all active books
+ *     summary: Get all active products (legacy alias)
  *     tags: [Shop]
  *     responses:
  *       200:
- *         description: List of books
+ *         description: List of products
  */
-router.get("/books", ShopController.getBooks);
+router.get("/books", ShopController.getProducts);
 
 /**
  * @openapi
  * /shop/books/{id}:
  *   get:
- *     summary: Get book details
+ *     summary: Get product details (legacy alias)
  *     tags: [Shop]
  *     parameters:
  *       - in: path
@@ -55,9 +58,9 @@ router.get("/books", ShopController.getBooks);
  *           type: string
  *     responses:
  *       200:
- *         description: Book details
+ *         description: Product details
  */
-router.get("/books/:id", ShopController.getBook);
+router.get("/books/:id", ShopController.getProduct);
 
 /**
  * @openapi

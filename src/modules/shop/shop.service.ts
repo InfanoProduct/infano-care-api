@@ -3,7 +3,7 @@ import Razorpay from "razorpay";
 import { env, isProd } from "../../config/env.js";
 import crypto from "crypto";
 import { logger } from "../../config/logger.js";
-import { PaymentMethod, PaymentStatus, OrderStatus, CouponType } from "@prisma/client";
+import { PaymentMethod, PaymentStatus, OrderStatus, CouponType, ProductFormat, ProductType } from "@prisma/client";
 import { normalizePhone } from "../../common/utils/phone.js";
 import { sendGigiBookOrderPlacedEmail, sendGigiBookOrderShippedEmail, sendGigiBookOrderDeliveredEmail } from "../../common/services/email.service.js";
 import { sendOrderConfirmationWhatsApp, sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp } from "../../common/services/whatsapp.service.js";
@@ -108,12 +108,12 @@ export function invalidateShopCache() {
 }
 
 export class ShopService {
-  static async getBooks() {
-    const cacheKey = "shop:books:active";
+  static async getProducts() {
+    const cacheKey = "shop:products:active";
     const cached = getCached<any[]>(cacheKey);
     if (cached) return cached;
 
-    const books = await prisma.book.findMany({
+    const products = await prisma.product.findMany({
       where: {
         isActive: true,
         NOT: [
@@ -121,21 +121,23 @@ export class ShopService {
           { id: { endsWith: "-group" } }
         ]
       },
+      orderBy: { createdAt: "asc" },
     });
     const coupon = await prisma.discountCoupon.findFirst({
+      where: { isActive: true },
       orderBy: { createdAt: "desc" },
     });
-    const result = books.map(book => ({ ...book, coupon }));
+    const result = products.map(product => ({ ...product, coupon }));
     setCached(cacheKey, result, 60);
     return result;
   }
 
-  static async getBook(id: string) {
-    const cacheKey = `shop:book:${id}`;
+  static async getProduct(id: string) {
+    const cacheKey = `shop:product:${id}`;
     const cached = getCached<any>(cacheKey);
     if (cached) return cached;
 
-    let book = await prisma.book.findFirst({
+    let product = await prisma.product.findFirst({
       where: {
         OR: [
           { id },
@@ -144,34 +146,38 @@ export class ShopService {
       }
     }).catch(() => null);
 
-    if (!book) {
-      const allBooks = await prisma.book.findMany({ where: { isActive: true } });
+    if (!product) {
+      const allProducts = await prisma.product.findMany({ where: { isActive: true } });
       const normalizedQuery = id.toLowerCase().trim();
-      const matched = allBooks.find((b) => {
-        const titleSlug = b.title
+      const matched = allProducts.find((p) => {
+        const titleSlug = p.title
           .toLowerCase()
           .trim()
           .replace(/[^a-z0-9]+/g, '-')
           .replace(/(^-|-$)/g, '');
-        const bookSlug = ((b as any).slug || '').toLowerCase().trim();
+        const productSlug = (p.slug || '').toLowerCase().trim();
         return (
-          b.id === id ||
-          (bookSlug && bookSlug === normalizedQuery) ||
+          p.id === id ||
+          (productSlug && productSlug === normalizedQuery) ||
           titleSlug === normalizedQuery ||
           normalizedQuery.startsWith(titleSlug) ||
           titleSlug.startsWith(normalizedQuery)
         );
       });
-      book = (matched ?? allBooks[0] ?? null) as typeof book;
+      product = (matched ?? null) as typeof product;
     }
-    if (!book) return null;
+    if (!product) return null;
     const coupon = await prisma.discountCoupon.findFirst({
+      where: { isActive: true },
       orderBy: { createdAt: "desc" },
     });
-    const result = { ...book, coupon };
+    const result = { ...product, coupon };
     setCached(cacheKey, result, 60);
     return result;
   }
+
+  static getBooks = ShopService.getProducts;
+  static getBook = ShopService.getProduct;
 
   static async validateCoupon(code: string, amount: number) {
     const coupon = await prisma.discountCoupon.findUnique({
@@ -199,12 +205,12 @@ export class ShopService {
     guestEmail?: string;
     guestName?: string;
     guestPhone?: string;
-    shippingAddress: string;
-    city: string;
-    state: string;
-    pincode: string;
+    shippingAddress?: string | null;
+    city?: string | null;
+    state?: string | null;
+    pincode?: string | null;
     paymentMethod: PaymentMethod;
-    items: { bookId: string; quantity: number }[];
+    items: { productId?: string; bookId?: string; quantity: number }[];
     couponCode?: string;
     gstNumber?: string;
     comments?: string;
@@ -256,38 +262,73 @@ export class ShopService {
       // Generate order ID
       const orderId = uuidv4();
 
-      // 1. Calculate subtotal and verify stock
+      // 1. Calculate subtotal, verify stock, and determine whether any physical item is present
       let subtotal = 0;
-      const orderItems = [];
+      let hasPhysicalItems = false;
+      const orderItems: { productId: string; quantity: number; price: number }[] = [];
+      const fetchedProducts: any[] = [];
       const bookTitles: Record<string, string> = {};
       const bookImageUrls: Record<string, string> = {};
 
       for (const item of data.items) {
-        const book = await tx.book.findUnique({ where: { id: item.bookId } });
-        if (!book) throw new Error(`Book not found: ${item.bookId}`);
-        if (book.stock < item.quantity) throw new Error(`Out of stock: ${book.title}`);
-
-        bookTitles[item.bookId] = book.title;
-        bookImageUrls[item.bookId] = book.imageUrl || "";
-
-        // Apply country-specific pricing from DB; fall back to conversion if not set
-        let bookPrice = book.price;
-        if (country === "US") {
-          bookPrice = (book as any).priceUS != null
-            ? (book as any).priceUS
-            : Math.round((book.price / 83) * 100) / 100;
-        } else if (country === "UK" || country === "GB") {
-          bookPrice = (book as any).priceUK != null
-            ? (book as any).priceUK
-            : Math.round((book.price / 105) * 100) / 100;
+        const pid = (item.productId || item.bookId) as string;
+        const product = await tx.product.findUnique({ where: { id: pid } });
+        if (!product) throw new AppError(`Product not found: ${pid}`, 404);
+        if (product.format !== ProductFormat.DIGITAL && product.stock < item.quantity) {
+          throw new AppError(`Out of stock: ${product.title}`, 400);
         }
 
-        subtotal += bookPrice * item.quantity;
+        const bundleList = Array.isArray(product.bundleItems) ? (product.bundleItems as any[]) : [];
+        const itemIsPhysical =
+          product.format === ProductFormat.PHYSICAL ||
+          product.format === ProductFormat.HYBRID ||
+          (product.type === ProductType.COMBO &&
+            bundleList.some((b) => String(b?.format || "").toUpperCase() === "PHYSICAL"));
+
+        if (itemIsPhysical) {
+          hasPhysicalItems = true;
+        }
+
+        fetchedProducts.push(product);
+        bookTitles[pid] = product.title;
+        bookImageUrls[pid] = product.imageUrl || "";
+
+        // Apply country-specific pricing from DB; fall back to conversion if not set
+        let itemPrice = product.price;
+        if (country === "US") {
+          itemPrice = product.priceUS != null
+            ? product.priceUS
+            : Math.round((product.price / 83) * 100) / 100;
+        } else if (country === "UK" || country === "GB") {
+          itemPrice = product.priceUK != null
+            ? product.priceUK
+            : Math.round((product.price / 105) * 100) / 100;
+        }
+
+        subtotal += itemPrice * item.quantity;
         orderItems.push({
-          bookId: item.bookId,
+          productId: pid,
           quantity: item.quantity,
-          price: bookPrice,
+          price: itemPrice,
         });
+      }
+
+      if (!hasPhysicalItems && data.paymentMethod === PaymentMethod.COD) {
+        throw new AppError("Cash on Delivery is only available for physical products.", 400);
+      }
+
+      if (hasPhysicalItems && !isInternational) {
+        if (
+          !data.shippingAddress?.trim() ||
+          !data.city?.trim() ||
+          !data.state?.trim() ||
+          !data.pincode?.trim()
+        ) {
+          throw new AppError(
+            "Shipping address, city, state, and pincode are required for physical products.",
+            400
+          );
+        }
       }
 
       // 2. Handle Discount
@@ -316,13 +357,22 @@ export class ShopService {
       let deliveryCharge = 0;
       let totalAmount = taxableSubtotal;
 
-      // Determine delivery charge from first book's DB settings
-      const firstBook = await tx.book.findUnique({ where: { id: data.items[0]?.bookId || "" } });
+      // Determine delivery charge from physical products' DB settings
+      const firstPhysicalProduct = fetchedProducts.find(
+        (p) => p.format === ProductFormat.PHYSICAL || p.format === ProductFormat.HYBRID
+      );
 
-      if (country === "IN") {
-        const baseShipping = (firstBook as any)?.shippingIN ?? 0;
+      if (!hasPhysicalItems) {
+        deliveryCharge = 0;
+        taxableAmount = Math.round((taxableSubtotal / (1 + GST_RATE)) * 100) / 100;
+        gstAmount = Math.round((taxableSubtotal - taxableAmount) * 100) / 100;
+        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        totalAmount = taxableSubtotal;
+      } else if (country === "IN") {
+        const baseShipping = firstPhysicalProduct?.shippingIN ?? 0;
         if (data.paymentMethod === PaymentMethod.COD) {
-          const codSurcharge = (firstBook as any)?.codChargeIN ?? 40;
+          const codSurcharge = firstPhysicalProduct?.codChargeIN ?? 40;
           deliveryCharge = baseShipping + codSurcharge;
         } else {
           deliveryCharge = baseShipping;
@@ -334,13 +384,13 @@ export class ShopService {
         sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         totalAmount = taxableSubtotal + deliveryCharge;
       } else if (country === "US") {
-        deliveryCharge = (firstBook as any)?.shippingUS ?? 0;
+        deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
         totalAmount = taxableSubtotal + deliveryCharge;
       } else if (country === "UK" || country === "GB") {
-        deliveryCharge = (firstBook as any)?.shippingUK ?? 0;
+        deliveryCharge = firstPhysicalProduct?.shippingUK ?? 0;
         totalAmount = taxableSubtotal + deliveryCharge;
       } else {
-        deliveryCharge = (firstBook as any)?.shippingUS ?? 0;
+        deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
         totalAmount = taxableSubtotal + deliveryCharge;
       }
 
@@ -478,10 +528,11 @@ export class ShopService {
           discountAmount,
           totalAmount,
           paymentMethod: data.paymentMethod,
-          shippingAddress: data.shippingAddress || (isInternational ? "Pending PayPal Checkout" : ""),
-          city: data.city || (isInternational ? "Pending" : ""),
-          state: data.state || (isInternational ? "Pending" : ""),
-          pincode: data.pincode || (isInternational ? "00000" : ""),
+          hasPhysicalItems,
+          shippingAddress: hasPhysicalItems ? (data.shippingAddress || (isInternational ? "Pending PayPal Checkout" : null)) : null,
+          city: hasPhysicalItems ? (data.city || (isInternational ? "Pending" : null)) : null,
+          state: hasPhysicalItems ? (data.state || (isInternational ? "Pending" : null)) : null,
+          pincode: hasPhysicalItems ? (data.pincode || (isInternational ? "00000" : null)) : null,
           razorpayOrderId,
           paypalOrderId,
           couponId,
@@ -493,7 +544,7 @@ export class ShopService {
           },
         },
         include: {
-          items: { include: { book: true } },
+          items: { include: { product: true } },
         }
       });
 
@@ -526,13 +577,16 @@ export class ShopService {
         });
       }
 
-      // 7. Manage Inventory for COD
+      // 7. Manage Inventory for COD (physical items only)
       if (data.paymentMethod === PaymentMethod.COD) {
         for (const item of orderItems) {
-          await tx.book.update({
-            where: { id: item.bookId },
-            data: { stock: { decrement: item.quantity } }
-          });
+          const prod = fetchedProducts.find((p) => p.id === item.productId);
+          if (prod && prod.format !== ProductFormat.DIGITAL) {
+            await tx.product.update({
+              where: { id: item.productId },
+              data: { stock: { decrement: item.quantity } }
+            });
+          }
         }
       }
 
@@ -558,7 +612,7 @@ export class ShopService {
   static async completeOrder(razorpayOrderId: string, razorpayPaymentId?: string, razorpaySignature?: string) {
     const order = await prisma.order.findUnique({
       where: { razorpayOrderId },
-      include: { items: { include: { book: true } } }
+      include: { items: { include: { product: true } } }
     });
     if (!order) {
       // Check if it's a demo session booking
@@ -622,10 +676,12 @@ export class ShopService {
     // 2. Process Inventory and Coupon usage for successful Online payments
     if (order.paymentMethod === PaymentMethod.ONLINE) {
       for (const item of order.items) {
-        await prisma.book.update({
-          where: { id: item.bookId },
-          data: { stock: { decrement: item.quantity } }
-        });
+        if ((item as any).product?.format !== ProductFormat.DIGITAL) {
+          await prisma.product.update({
+            where: { id: item.productId },
+            data: { stock: { decrement: item.quantity } }
+          });
+        }
       }
 
       if (order.couponId) {
@@ -636,7 +692,7 @@ export class ShopService {
       }
     }
 
-    // Auto-enroll in HerNext Course if addon was selected
+    // Auto-enroll in Course if any ordered product (or combo) has a courseId, or legacy addon
     try {
       let hasCourseAddon = false;
       if (order.comments) {
@@ -645,8 +701,17 @@ export class ShopService {
           hasCourseAddon = true;
         }
       }
-      if (hasCourseAddon && userId) {
-        const course = await prisma.course.findFirst({
+
+      const courseIdsToEnroll = new Set<string>();
+      for (const item of order.items) {
+        const prod = (item as any).product;
+        if (prod?.courseId) {
+          courseIdsToEnroll.add(prod.courseId);
+        }
+      }
+
+      if (hasCourseAddon && courseIdsToEnroll.size === 0) {
+        const fallbackCourse = await prisma.course.findFirst({
           where: {
             OR: [
               { id: 'hernext-foundation' },
@@ -655,32 +720,38 @@ export class ShopService {
             ]
           }
         }) || await prisma.course.findFirst();
+        if (fallbackCourse) courseIdsToEnroll.add(fallbackCourse.id);
+      }
 
-        if (course) {
-          await prisma.courseEnrollment.upsert({
-            where: {
-              userId_courseId: {
+      if (userId && courseIdsToEnroll.size > 0) {
+        for (const cId of courseIdsToEnroll) {
+          const course = await prisma.course.findUnique({ where: { id: cId } });
+          if (course) {
+            await prisma.courseEnrollment.upsert({
+              where: {
+                userId_courseId: {
+                  userId,
+                  courseId: course.id
+                }
+              },
+              create: {
                 userId,
-                courseId: course.id
+                courseId: course.id,
+                status: 'ACTIVE',
+                razorpayOrderId: razorpayOrderId || undefined,
+                razorpayPaymentId: razorpayPaymentId || undefined,
+                pricePaid: order.totalAmount,
+                currency: order.currency || 'INR'
+              },
+              update: {
+                status: 'ACTIVE'
               }
-            },
-            create: {
-              userId,
-              courseId: course.id,
-              status: 'ACTIVE',
-              razorpayOrderId: razorpayOrderId || undefined,
-              razorpayPaymentId: razorpayPaymentId || undefined,
-              pricePaid: 299,
-              currency: order.currency || 'INR'
-            },
-            update: {
-              status: 'ACTIVE'
-            }
-          });
+            });
+          }
         }
       }
     } catch (e) {
-      logger.error({ e, orderId: order.id }, '[COURSE_ADDON] Failed to auto-enroll course addon');
+      logger.error({ e, orderId: order.id }, '[COURSE_ENROLL] Failed to auto-enroll course');
     }
 
     if (order.guestEmail) {
@@ -690,11 +761,11 @@ export class ShopService {
     // 2. Automatically create program enrollment if ordered item is a program
     if (userId) {
       for (const item of order.items) {
-        const book = item.book as any;
-        if (!book) continue;
-        const isProg = book.id.endsWith("-private") || book.id.endsWith("-group");
+        const prod = (item as any).product as any;
+        if (!prod) continue;
+        const isProg = prod.id.endsWith("-private") || prod.id.endsWith("-group");
         if (isProg) {
-          const programTitle = book.id.split("-")[0].toUpperCase();
+          const programTitle = prod.id.split("-")[0].toUpperCase();
           const program = await prisma.program.findFirst({
             where: { title: { equals: programTitle, mode: "insensitive" } }
           });
@@ -783,7 +854,7 @@ export class ShopService {
     city: string;
     state: string;
     pincode: string;
-    items: { bookId: string; quantity: number }[];
+    items: { productId?: string; bookId?: string; quantity: number }[];
     country: string;
     currency?: string;
     card: {
@@ -802,33 +873,36 @@ export class ShopService {
     let subtotal = 0;
     const orderItems = [];
     for (const item of data.items) {
-      const book = await prisma.book.findUnique({ where: { id: item.bookId } });
-      if (!book) throw new AppError(`Book not found: ${item.bookId}`, 404);
-      if (book.stock < item.quantity) throw new AppError(`Out of stock: ${book.title}`, 400);
-
-      let bookPrice = book.price;
-      if (resolvedCountry === "US") {
-        bookPrice = (book as any).priceUS != null
-          ? (book as any).priceUS
-          : Math.round((book.price / 83) * 100) / 100;
-      } else if (resolvedCountry === "UK") {
-        bookPrice = (book as any).priceUK != null
-          ? (book as any).priceUK
-          : Math.round((book.price / 105) * 100) / 100;
+      const pid = (item.productId || item.bookId) as string;
+      const product = await prisma.product.findUnique({ where: { id: pid } });
+      if (!product) throw new AppError(`Product not found: ${pid}`, 404);
+      if (product.format !== ProductFormat.DIGITAL && product.stock < item.quantity) {
+        throw new AppError(`Out of stock: ${product.title}`, 400);
       }
 
-      subtotal += bookPrice * item.quantity;
+      let itemPrice = product.price;
+      if (resolvedCountry === "US") {
+        itemPrice = product.priceUS != null
+          ? product.priceUS
+          : Math.round((product.price / 83) * 100) / 100;
+      } else if (resolvedCountry === "UK") {
+        itemPrice = product.priceUK != null
+          ? product.priceUK
+          : Math.round((product.price / 105) * 100) / 100;
+      }
+
+      subtotal += itemPrice * item.quantity;
       orderItems.push({
-        bookId: item.bookId,
+        productId: pid,
         quantity: item.quantity,
-        price: bookPrice,
+        price: itemPrice,
       });
     }
 
-    const firstBook = await prisma.book.findUnique({ where: { id: data.items[0]?.bookId || "" } });
+    const firstProduct = await prisma.product.findUnique({ where: { id: (data.items[0]?.productId || data.items[0]?.bookId || "") } });
     const deliveryCharge = resolvedCountry === "UK"
-      ? ((firstBook as any)?.shippingUK ?? 0)
-      : ((firstBook as any)?.shippingUS ?? 0);
+      ? (firstProduct?.shippingUK ?? 0)
+      : (firstProduct?.shippingUS ?? 0);
     const totalAmount = subtotal + deliveryCharge;
     const amountStr = (Math.round(totalAmount * 100) / 100).toFixed(2);
 
@@ -884,7 +958,7 @@ export class ShopService {
           create: orderItems,
         },
       },
-      include: { items: { include: { book: true } } },
+      include: { items: { include: { product: true } } },
     });
 
     // 3. Call PayPal REST Orders API v2
@@ -981,7 +1055,7 @@ export class ShopService {
     } else {
       return await prisma.order.findUnique({
         where: { id: orderId },
-        include: { items: { include: { book: true } } },
+        include: { items: { include: { product: true } } },
       });
     }
   }
@@ -998,7 +1072,7 @@ export class ShopService {
     // 1. Resolve the order
     const order = await prisma.order.findUnique({
       where: { paypalOrderId },
-      include: { items: { include: { book: true } } },
+      include: { items: { include: { product: true } } },
     });
     if (!order) throw new AppError("Order not found", 404);
 
@@ -1064,7 +1138,7 @@ export class ShopService {
   ) {
     const order = await prisma.order.findUnique({
       where: { paypalOrderId },
-      include: { items: { include: { book: true } } },
+      include: { items: { include: { product: true } } },
     });
     if (!order) throw new AppError("Order not found for paypalOrderId: " + paypalOrderId, 404);
 
@@ -1210,17 +1284,19 @@ export class ShopService {
         country,
         comments: updatedComments,
       },
-      include: { items: { include: { book: true } } },
+      include: { items: { include: { product: true } } },
     });
 
-    // Decrement book stock
+    // Decrement physical product stock
     for (const item of order.items) {
-      await prisma.book.update({
-        where: { id: item.bookId },
-        data: { stock: { decrement: item.quantity } },
-      }).catch((err) => {
-        logger.error({ err, bookId: item.bookId }, "[PAYPAL] Failed to decrement stock");
-      });
+      if ((item as any).product?.format !== ProductFormat.DIGITAL) {
+        await prisma.product.update({
+          where: { id: item.productId },
+          data: { stock: { decrement: item.quantity } },
+        }).catch((err) => {
+          logger.error({ err, productId: item.productId }, "[PAYPAL] Failed to decrement stock");
+        });
+      }
     }
 
     // Increment coupon usage
@@ -1420,8 +1496,8 @@ export class ShopService {
       const items = await prisma.orderItem.findMany({ where: { orderId: id } });
       return await prisma.$transaction(async (tx) => {
         for (const item of items) {
-          await tx.book.update({
-            where: { id: item.bookId },
+          await tx.product.update({
+            where: { id: item.productId },
             data: { stock: { increment: item.quantity } }
           });
         }
@@ -1439,7 +1515,7 @@ export class ShopService {
       const updated = await prisma.order.update({
         where: { id },
         data: updateData,
-        include: { items: { include: { book: true } } }
+        include: { items: { include: { product: true } } }
       });
 
       if (updated.guestEmail) {
@@ -1522,7 +1598,7 @@ export class ShopService {
       include: {
         items: {
           include: {
-            book: true
+            product: true
           }
         }
       },
@@ -1613,7 +1689,7 @@ export class ShopService {
       const sym = this.getCurrencySymbol(order.currency, order.country);
 
       const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.book?.imageUrl || "";
+        let imageUrl = i.product?.imageUrl || "";
         if (!imageUrl) {
           imageUrl = "https://infano.care/Page-1.png";
         } else if (imageUrl.startsWith("/")) {
@@ -1623,7 +1699,7 @@ export class ShopService {
         const qty = Number(i.quantity) || 1;
         const itemTotal = itemPrice * qty;
         return {
-          title: i.book?.title || "The Awkward Age",
+          title: i.product?.title || "The Awkward Age",
           quantity: qty,
           unit_price: qty > 1 ? `${sym}${itemPrice}` : undefined,
           price: `${sym}${itemTotal}`,
@@ -1673,7 +1749,7 @@ export class ShopService {
 
     try {
       if (order.guestPhone) {
-        const bookTitle = (order.items || []).map((i: any) => i.book?.title || "Gigi Book").join(", ");
+        const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Gigi Book").join(", ");
         const fullAddress = `${order.shippingAddress}, ${order.city}, ${order.state} - ${order.pincode}`;
         await sendOrderConfirmationWhatsApp(order.guestPhone, {
           customerName: order.guestName || "Parent",
@@ -1697,14 +1773,14 @@ export class ShopService {
       };
 
       const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.book?.imageUrl || "";
+        let imageUrl = i.product?.imageUrl || "";
         if (!imageUrl) {
           imageUrl = "https://infano.care/Page-1.png";
         } else if (imageUrl.startsWith("/")) {
           imageUrl = `https://infano.care${imageUrl}`;
         }
         return {
-          title: i.book?.title || "The Awkward Age",
+          title: i.product?.title || "The Awkward Age",
           quantity: i.quantity,
           image_url: imageUrl,
         };
@@ -1764,14 +1840,14 @@ export class ShopService {
       logger.info({ orderId: order.id, to: order.guestEmail }, "[EMAIL] Attempting to send Delivered email");
 
       const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.book?.imageUrl || "";
+        let imageUrl = i.product?.imageUrl || "";
         if (!imageUrl) {
           imageUrl = "https://infano.care/Page-1.png";
         } else if (imageUrl.startsWith("/")) {
           imageUrl = `https://infano.care${imageUrl}`;
         }
         return {
-          title: i.book?.title || "The Awkward Age",
+          title: i.product?.title || "The Awkward Age",
           quantity: i.quantity,
           image_url: imageUrl,
         };
@@ -1830,7 +1906,7 @@ export class ShopService {
         },
         items: {
           include: {
-            book: true
+            product: true
           }
         }
       },
@@ -1840,7 +1916,7 @@ export class ShopService {
     });
 
     const formattedOrders = orders
-      .filter(o => o.items.some(item => item.book))
+      .filter(o => o.items.some(item => item.product))
       .map(o => {
         let rawName = "Someone";
         if (o.guestName) {
@@ -1852,7 +1928,7 @@ export class ShopService {
         }
 
         const firstName = rawName.trim().split(/\s+/)[0] || "Someone";
-        const bookTitle = o.items[0]?.book?.title || "The Awkward Age";
+        const bookTitle = o.items[0]?.product?.title || "The Awkward Age";
 
         return {
           name: firstName,

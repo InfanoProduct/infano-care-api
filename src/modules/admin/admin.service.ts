@@ -129,7 +129,7 @@ export class AdminService {
         prisma.courseLesson.count(),
         prisma.enquiry.count(),
         prisma.program.count(),
-        prisma.book.count(),
+        prisma.product.count(),
         prisma.blogPost.count({ where: { isDeleted: false } }),
         prisma.school.count(),
         prisma.order.count()
@@ -210,8 +210,8 @@ export class AdminService {
         prisma.program.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.courseChapter.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
         prisma.courseChapter.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-        prisma.book.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-        prisma.book.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.product.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.product.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.order.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
         prisma.order.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.order.aggregate({
@@ -555,7 +555,7 @@ export class AdminService {
           include: {
             items: {
               include: {
-                book: true
+                product: true
               }
             }
           },
@@ -1187,6 +1187,7 @@ export class AdminService {
       paymentStatus?: string;
       isActive?: boolean;
       country?: string;
+      fulfillmentType?: string;
     }
   ) {
     const skip = (page - 1) * limit;
@@ -1244,6 +1245,14 @@ export class AdminService {
 
     if (filters?.paymentStatus && filters.paymentStatus !== 'ALL') {
       andConditions.push({ paymentStatus: filters.paymentStatus });
+    }
+
+    if (filters?.fulfillmentType && filters.fulfillmentType !== 'ALL') {
+      if (filters.fulfillmentType === 'DIGITAL') {
+        andConditions.push({ hasPhysicalItems: false });
+      } else if (filters.fulfillmentType === 'PHYSICAL') {
+        andConditions.push({ hasPhysicalItems: true });
+      }
     }
 
     if (filters?.status && filters.status !== 'ALL') {
@@ -1346,7 +1355,7 @@ export class AdminService {
         take: limit,
         include: {
           items: {
-            include: { book: true }
+            include: { product: true }
           },
           user: {
             select: { phone: true, username: true }
@@ -1455,7 +1464,7 @@ export class AdminService {
       where: { id },
       include: {
         items: {
-          include: { book: true }
+          include: { product: true }
         },
         user: true
       }
@@ -1528,7 +1537,7 @@ export class AdminService {
   static async verifyManualPayment(orderId: string, transactionId: string) {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: { include: { book: true } } }
+      include: { items: { include: { product: true } } }
     });
 
     if (!order) throw new AppError("Order not found", 404);
@@ -1617,7 +1626,7 @@ export class AdminService {
 
       if (userId) {
         for (const item of order.items) {
-          const book = item.book as any;
+          const book = item.product as any;
           if (!book) continue;
           const isProg = book.id.endsWith("-private") || book.id.endsWith("-group");
           if (isProg) {
@@ -1626,7 +1635,7 @@ export class AdminService {
               where: { title: { equals: programTitle, mode: "insensitive" } }
             });
             if (program) {
-              const type = (item.book as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
+              const type = (item.product as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
               const existingEnrollment = await prisma.programEnrollment.findUnique({
                 where: {
                   userId_programId: { userId, programId: program.id }
@@ -1658,7 +1667,7 @@ export class AdminService {
 
   // Book Management
   static async getBooks() {
-    const books = await prisma.book.findMany({
+    const books = await prisma.product.findMany({
       where: {
         NOT: [
           { id: { endsWith: "-private" } },
@@ -1674,7 +1683,7 @@ export class AdminService {
   }
 
   static async getBook(id: string) {
-    const book = await prisma.book.findUnique({
+    const book = await prisma.product.findUnique({
       where: { id },
     });
     if (!book) return null;
@@ -1689,6 +1698,8 @@ export class AdminService {
 
     // Ensure numeric types for pricing and inventory fields
     if (bookData.price !== undefined && bookData.price !== null) bookData.price = Number(bookData.price);
+    if (bookData.mrp !== undefined) bookData.mrp = bookData.mrp === '' || bookData.mrp === null ? null : Number(bookData.mrp);
+    if (bookData.totalPages !== undefined) bookData.totalPages = bookData.totalPages === '' || bookData.totalPages === null ? null : Number(bookData.totalPages);
     if (bookData.priceUS !== undefined) bookData.priceUS = bookData.priceUS === '' || bookData.priceUS === null ? null : Number(bookData.priceUS);
     if (bookData.priceUK !== undefined) bookData.priceUK = bookData.priceUK === '' || bookData.priceUK === null ? null : Number(bookData.priceUK);
     if (bookData.shippingIN !== undefined) bookData.shippingIN = Number(bookData.shippingIN);
@@ -1704,7 +1715,9 @@ export class AdminService {
     }
 
     const allowedFields = [
-      'slug', 'title', 'description', 'price', 'imageUrl', 'stock', 'isActive',
+      'slug', 'title', 'subtitle', 'description', 'type', 'format', 'author',
+      'ageRange', 'totalPages', 'price', 'mrp', 'imageUrl', 'stock', 'isActive',
+      'courseId', 'landingPageUrl', 'highlights', 'bundleItems',
       'priceUS', 'priceUK', 'shippingIN', 'shippingUS', 'shippingUK', 'codChargeIN'
     ];
     const sanitizedData: any = {};
@@ -1715,7 +1728,7 @@ export class AdminService {
       }
     }
 
-    const book = await prisma.book.create({
+    const book = await prisma.product.create({
       data: sanitizedData
     });
 
@@ -1757,6 +1770,8 @@ export class AdminService {
 
     // Ensure numeric types for pricing and inventory fields
     if (bookData.price !== undefined && bookData.price !== null) bookData.price = Number(bookData.price);
+    if (bookData.mrp !== undefined) bookData.mrp = bookData.mrp === '' || bookData.mrp === null ? null : Number(bookData.mrp);
+    if (bookData.totalPages !== undefined) bookData.totalPages = bookData.totalPages === '' || bookData.totalPages === null ? null : Number(bookData.totalPages);
     if (bookData.priceUS !== undefined) bookData.priceUS = bookData.priceUS === '' || bookData.priceUS === null ? null : Number(bookData.priceUS);
     if (bookData.priceUK !== undefined) bookData.priceUK = bookData.priceUK === '' || bookData.priceUK === null ? null : Number(bookData.priceUK);
     if (bookData.shippingIN !== undefined) bookData.shippingIN = Number(bookData.shippingIN);
@@ -1772,7 +1787,9 @@ export class AdminService {
     }
 
     const allowedFields = [
-      'slug', 'title', 'description', 'price', 'imageUrl', 'stock', 'isActive',
+      'slug', 'title', 'subtitle', 'description', 'type', 'format', 'author',
+      'ageRange', 'totalPages', 'price', 'mrp', 'imageUrl', 'stock', 'isActive',
+      'courseId', 'landingPageUrl', 'highlights', 'bundleItems',
       'priceUS', 'priceUK', 'shippingIN', 'shippingUS', 'shippingUK', 'codChargeIN'
     ];
     const sanitizedData: any = {};
@@ -1782,7 +1799,7 @@ export class AdminService {
       }
     }
 
-    const book = await prisma.book.update({
+    const book = await prisma.product.update({
       where: { id },
       data: sanitizedData
     });
@@ -1827,7 +1844,7 @@ export class AdminService {
 
   static async deleteBook(id: string) {
     invalidateShopCache();
-    return prisma.book.delete({ where: { id } });
+    return prisma.product.delete({ where: { id } });
   }
 
   // Circle Management

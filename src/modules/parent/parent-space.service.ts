@@ -33,7 +33,7 @@ export class ParentSpaceService {
     const [userOrders, courseEnrollments, programEnrollments, refunds, issueReports, learners] = await Promise.all([
       prisma.order.findMany({
         where: { userId, isActive: true },
-        include: { items: { include: { book: true } } },
+        include: { items: { include: { product: true } } },
         orderBy: { createdAt: "desc" },
       }),
       prisma.courseEnrollment.findMany({
@@ -64,7 +64,7 @@ export class ParentSpaceService {
     const guestOrders = user?.phone
       ? await prisma.order.findMany({
           where: { isActive: true, guestPhone: { not: null } },
-          include: { items: { include: { book: true } } },
+          include: { items: { include: { product: true } } },
           orderBy: { createdAt: "desc" },
         })
       : [];
@@ -123,7 +123,7 @@ export class ParentSpaceService {
     const matchedGuestOrder = !order && user?.phone
       ? await prisma.order.findFirst({
           where: { id: orderId, guestPhone: { not: null } },
-          include: { items: { include: { book: true } } },
+          include: { items: { include: { product: true } } },
         })
       : null;
     if (matchedGuestOrder && !matchesGuestPhone(user?.phone, matchedGuestOrder.guestPhone)) {

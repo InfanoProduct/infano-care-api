@@ -2,26 +2,29 @@ import { Request, Response, NextFunction } from "express";
 import { ShopService } from "./shop.service.js";
 
 export class ShopController {
-  static async getBooks(_req: Request, res: Response, next: NextFunction) {
+  static async getProducts(_req: Request, res: Response, next: NextFunction) {
     try {
       res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      const books = await ShopService.getBooks();
-      res.status(200).json(books);
+      const products = await ShopService.getProducts();
+      res.status(200).json(products);
     } catch (error) {
       next(error);
     }
   }
 
-  static async getBook(req: Request, res: Response, next: NextFunction) {
+  static async getProduct(req: Request, res: Response, next: NextFunction) {
     try {
       res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      const book = await ShopService.getBook(req.params.id as string);
-      if (!book) return res.status(404).json({ message: "Book not found" });
-      res.status(200).json(book);
+      const product = await ShopService.getProduct(req.params.id as string);
+      if (!product) return res.status(404).json({ message: "Product not found" });
+      res.status(200).json(product);
     } catch (error) {
       next(error);
     }
   }
+
+  static getBooks = ShopController.getProducts;
+  static getBook = ShopController.getProduct;
 
   static async validateCoupon(req: Request, res: Response, next: NextFunction) {
     try {

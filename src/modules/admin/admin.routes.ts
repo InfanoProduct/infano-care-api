@@ -48,7 +48,14 @@ router.patch("/orders/:id/active", AdminController.updateOrderActiveStatus);
 router.post("/orders/:id/manual-payment", AdminController.verifyManualPayment);
 router.post("/orders/:id/convert-to-cod", AdminController.convertToCod);
 
-// Book Management
+// Product & Bundle Management
+router.get("/products", AdminController.getBooks);
+router.get("/products/:id", AdminController.getBook);
+router.post("/products", AdminController.createBook);
+router.patch("/products/:id", AdminController.updateBook);
+router.delete("/products/:id", AdminController.deleteBook);
+
+// Legacy Book Management Aliases
 router.get("/books", AdminController.getBooks);
 router.get("/books/:id", AdminController.getBook);
 router.post("/books", AdminController.createBook);

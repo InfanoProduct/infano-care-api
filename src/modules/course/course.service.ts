@@ -1087,7 +1087,7 @@ export class CourseService {
         ],
         orderStatus: { not: "CANCELLED" },
       },
-      include: { items: { include: { book: true } } },
+      include: { items: { include: { product: true } } },
     });
 
     if (order && order.items && order.items.length > 0) {

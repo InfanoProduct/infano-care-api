@@ -202,6 +202,7 @@ export class AdminController {
         paymentMethod: req.query.paymentMethod as string,
         paymentStatus: req.query.paymentStatus as string,
         country: req.query.country as string,
+        fulfillmentType: req.query.fulfillmentType as string,
         isActive,
       };
       const result = await AdminService.getOrders(page, limit, filters);
