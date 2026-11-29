@@ -16,7 +16,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m1c1/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m1c1/master.m3u8",
       "duration_seconds": 920,
       "duration_label": "15:20",
       "language": "hi-en",
@@ -289,7 +289,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m1c2/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m1c2/master.m3u8",
       "duration_seconds": 880,
       "duration_label": "14:40",
       "language": "hi-en",
@@ -562,7 +562,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m1c3/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m1c3/master.m3u8",
       "duration_seconds": 840,
       "duration_label": "14:00",
       "language": "hi-en",
@@ -820,7 +820,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m2c1/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m2c1/master.m3u8",
       "duration_seconds": 870,
       "duration_label": "14:30",
       "language": "hi-en",
@@ -1086,7 +1086,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m2c2/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m2c2/master.m3u8",
       "duration_seconds": 900,
       "duration_label": "15:00",
       "language": "hi-en",
@@ -1359,7 +1359,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m2c3/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m2c3/master.m3u8",
       "duration_seconds": 860,
       "duration_label": "14:20",
       "language": "hi-en",
@@ -1624,7 +1624,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m2c4/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m2c4/master.m3u8",
       "duration_seconds": 900,
       "duration_label": "15:00",
       "language": "hi-en",
@@ -1886,7 +1886,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m3c1/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m3c1/master.m3u8",
       "duration_seconds": 880,
       "duration_label": "14:40",
       "language": "hi-en",
@@ -2148,7 +2148,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m3c2/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m3c2/master.m3u8",
       "duration_seconds": 940,
       "duration_label": "15:40",
       "language": "hi-en",
@@ -2421,7 +2421,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m3c3/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m3c3/master.m3u8",
       "duration_seconds": 820,
       "duration_label": "13:40",
       "language": "hi-en",
@@ -2687,7 +2687,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m4c1/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m4c1/master.m3u8",
       "duration_seconds": 900,
       "duration_label": "15:00",
       "language": "hi-en",
@@ -2945,7 +2945,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m4c2/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m4c2/master.m3u8",
       "duration_seconds": 960,
       "duration_label": "16:00",
       "language": "hi-en",
@@ -3218,7 +3218,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m4c3/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m4c3/master.m3u8",
       "duration_seconds": 840,
       "duration_label": "14:00",
       "language": "hi-en",
@@ -3480,7 +3480,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m4c4/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m4c4/master.m3u8",
       "duration_seconds": 900,
       "duration_label": "15:00",
       "language": "hi-en",
@@ -3742,7 +3742,7 @@
     "video": {
       "provider": "[video host]",
       "video_id": null,
-      "url": "https://infano-prod.duckdns.org/videos/m4c5/1080p.mp4",
+      "url": "https://infano-prod.duckdns.org/videos/m4c5/master.m3u8",
       "duration_seconds": 920,
       "duration_label": "15:20",
       "language": "hi-en",
