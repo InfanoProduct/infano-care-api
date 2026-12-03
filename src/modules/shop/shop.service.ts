@@ -370,7 +370,7 @@ export class ShopService {
         sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         totalAmount = taxableSubtotal;
       } else if (country === "IN") {
-        const baseShipping = firstPhysicalProduct?.shippingIN ?? 0;
+        const baseShipping = subtotal >= 699 ? 0 : (firstPhysicalProduct?.shippingIN ?? 0);
         if (data.paymentMethod === PaymentMethod.COD) {
           const codSurcharge = firstPhysicalProduct?.codChargeIN ?? 40;
           deliveryCharge = baseShipping + codSurcharge;

@@ -22,6 +22,7 @@ const storage = multer.diskStorage({
     cb(null, targetDir);
   },
   filename: (req, file, cb) => {
+    const folder = (req.query.folder as string) || '';
     const ext = path.extname(file.originalname);
     const originalName = path.basename(file.originalname, ext);
     // Sanitize the original name: replace spaces and special characters with dashes
@@ -29,11 +30,16 @@ const storage = multer.diskStorage({
       .replace(/[^a-zA-Z0-9-_]/g, '-')
       .replace(/-+/g, '-')
       .replace(/^-+|-+$/g, '');
-    
+
     const base = sanitized || 'file';
+    if (folder === 'assets') {
+      cb(null, `${base}${ext}`);
+      return;
+    }
+
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
     const filename = `${base}-${uniqueSuffix}${ext}`;
-    
+
     cb(null, filename);
   },
 });

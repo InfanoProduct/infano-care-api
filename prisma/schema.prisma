@@ -107,6 +107,8 @@ model User {
   userInventory             UserInventory[]
   joinedCircles             CommunityCircle[]        @relation("CircleMembers")
   circlesModerated          CommunityCircle[]        @relation("CircleModerators")
+  ebookReaderStates         EbookReaderState[]
+  ebookBadgeAwards          EbookBadgeAward[]
 
   @@index([role, createdAt])
   @@index([createdAt])
@@ -157,6 +159,8 @@ model LearnerProfile {
   badgeAwards      LearnerBadgeAward[]
   petalLedger      LearnerPetalLedger[]
   journalEntries   LearnerJournalEntry[]
+  ebookStates      EbookReaderState[]
+  ebookBadges      EbookBadgeAward[]
 
   @@index([parentId])
 }
@@ -2252,4 +2256,35 @@ model ParentConcern {
   createdAt DateTime @default(now())
 
   @@index([userId])
+}
+
+model EbookReaderState {
+  id        String         @id @default(uuid())
+  userId    String
+  learnerId String
+  bookSlug  String
+  state     Json
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, bookSlug])
+  @@index([userId, bookSlug])
+}
+
+model EbookBadgeAward {
+  id        String         @id @default(uuid())
+  userId    String
+  learnerId String
+  bookSlug  String
+  badgeId   String
+  earnedAt  DateTime       @default(now())
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, bookSlug, badgeId])
+  @@index([userId, bookSlug])
 }
