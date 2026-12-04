@@ -73,6 +73,10 @@ router.get("/enquiries", AdminController.getEnquiries);
 router.get("/enquiries/:id", AdminController.getEnquiry);
 router.patch("/enquiries/:id", AdminController.updateEnquiry);
 
+// Newsletter Subscriber Management
+router.get("/newsletter/subscribers", AdminController.getNewsletterSubscribers);
+router.delete("/newsletter/subscribers/:id", AdminController.deleteNewsletterSubscriber);
+
 
 // ─── Tracker Content Management ─────────────────────────────────────────────
 // Daily Insights (cards shown in "My Daily Insights" section)

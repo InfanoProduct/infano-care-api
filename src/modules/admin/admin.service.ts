@@ -1898,6 +1898,23 @@ export class AdminService {
     });
   }
 
+  static async getNewsletterSubscribers() {
+    return prisma.newsletterSubscription.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async deleteNewsletterSubscriber(id: string) {
+    return prisma.newsletterSubscription.delete({ where: { id } });
+  }
+
   static async getEnquiryById(id: string) {
     return prisma.enquiry.findUnique({
       where: { id }

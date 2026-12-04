@@ -391,6 +391,24 @@ export class AdminController {
     }
   }
 
+  static async getNewsletterSubscribers(_req: Request, res: Response, next: NextFunction) {
+    try {
+      const subscribers = await AdminService.getNewsletterSubscribers();
+      res.status(200).json(subscribers);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  static async deleteNewsletterSubscriber(req: Request, res: Response, next: NextFunction) {
+    try {
+      await AdminService.deleteNewsletterSubscriber(req.params.id as string);
+      res.status(204).send();
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async getEnquiry(req: Request, res: Response, next: NextFunction) {
     try {
       const enquiry = await AdminService.getEnquiryById(req.params.id as string);

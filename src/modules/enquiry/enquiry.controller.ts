@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { prisma } from "../../db/client.js";
 import { z } from "zod";
+import { SupportService } from "../support/support.service.js";
 
 const enquirySchema = z.object({
   type: z.string().default("school"),
@@ -64,9 +65,18 @@ export class EnquiryController {
         },
       });
 
+      let ticketCode: string | null = null;
+      try {
+        const ticket = await SupportService.createTicketFromEnquiry(enquiry);
+        ticketCode = ticket?.ticketCode || null;
+      } catch {
+        // Keep enquiry submission resilient even if ticket sync fails
+      }
+
       res.status(201).json({
         message: "Enquiry submitted successfully",
         enquiry,
+        ticketCode,
       });
     } catch (error) {
       if (error instanceof z.ZodError) {

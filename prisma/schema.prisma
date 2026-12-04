@@ -1047,6 +1047,7 @@ model Product {
 
 model Order {
   id                String          @id @default(uuid())
+  invoiceId         String?         @unique
   userId            String?
   guestEmail        String?
   guestName         String?
@@ -2287,4 +2288,69 @@ model EbookBadgeAward {
 
   @@unique([learnerId, bookSlug, badgeId])
   @@index([userId, bookSlug])
+}
+
+model SupportTicket {
+  id              String           @id @default(uuid())
+  ticketCode      String           @unique
+  source          String           @default("CONTACT_FORM")
+  productCategory String           @default("GENERAL")
+  category        String           @default("GENERAL")
+  subject         String
+  description     String           @db.Text
+  status          String           @default("OPEN")
+  priority        String           @default("NORMAL")
+
+  userId          String?
+  customerName    String?
+  customerEmail   String?
+  customerPhone   String?
+
+  orderId         String?
+  orderCode       String?
+  invoiceId       String?
+  productId       String?
+  productCode     String?
+  productTitle    String?
+
+  enquiryId       String?
+  refundRequestId String?
+  issueReportId   String?
+  parentConcernId String?
+
+  assignedToId    String?
+  assignedToName  String?
+  tags            String[]         @default([])
+  metadata        Json?
+
+  slaDueAt        DateTime?
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  messages        SupportMessage[]
+
+  @@index([userId])
+  @@index([orderId])
+  @@index([enquiryId])
+  @@index([status, priority])
+  @@index([source])
+  @@index([createdAt])
+}
+
+model SupportMessage {
+  id             String        @id @default(uuid())
+  ticketId       String
+  senderType     String        @default("CUSTOMER")
+  senderId       String?
+  senderName     String?
+  body           String        @db.Text
+  attachments    Json?
+  isInternalNote Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+
+  ticket         SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
 }

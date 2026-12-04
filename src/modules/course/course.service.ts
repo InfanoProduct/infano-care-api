@@ -2,7 +2,7 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { ensureCourseSeeded } from "./course.seed.js";
 import { env } from "../../config/env.js";
-import { normalizePhone } from "../../common/utils/phone.js";
+import { normalizePhone, phonesMatch } from "../../common/utils/phone.js";
 import Razorpay from "razorpay";
 import crypto from "crypto";
 
@@ -123,9 +123,64 @@ export class CourseService {
 
     const enrollment = await prisma.courseEnrollment.findUnique({
       where: { userId_courseId: { userId, courseId: COURSE_ID } },
-      select: { status: true },
+      select: { status: true, updatedAt: true },
     });
-    return enrollment?.status === "ACTIVE";
+    if (enrollment?.status === "ACTIVE") return true;
+    const revokedAt = enrollment?.status === "REVOKED" ? enrollment.updatedAt : null;
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true },
+    });
+    const matchingOrders = await prisma.order.findMany({
+      where: {
+        isActive: true,
+        paymentStatus: "COMPLETED",
+        orderStatus: { not: "CANCELLED" },
+        OR: [
+          { userId },
+          ...(user?.phone ? [{ guestPhone: { not: null } }] : []),
+        ],
+        items: {
+          some: {
+            product: {
+              OR: [
+                { courseId: COURSE_ID },
+                { id: "prod-girlhood-hernext-foundation" },
+                { slug: "girlhood-hernext-foundation" },
+              ],
+            },
+          },
+        },
+      },
+      select: {
+        userId: true,
+        guestPhone: true,
+        totalAmount: true,
+        currency: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+    const qualifyingOrder = matchingOrders.find(
+      (order) =>
+        (order.userId === userId || phonesMatch(user?.phone, order.guestPhone)) &&
+        (!revokedAt || order.createdAt > revokedAt)
+    );
+    if (!qualifyingOrder) return false;
+
+    await prisma.courseEnrollment.upsert({
+      where: { userId_courseId: { userId, courseId: COURSE_ID } },
+      create: {
+        userId,
+        courseId: COURSE_ID,
+        status: "ACTIVE",
+        pricePaid: qualifyingOrder.totalAmount,
+        currency: qualifyingOrder.currency,
+      },
+      update: { status: "ACTIVE" },
+    });
+    return true;
   }
 
   private static async assertCourseAccess(userId?: string, message?: string): Promise<void> {

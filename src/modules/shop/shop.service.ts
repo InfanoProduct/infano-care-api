@@ -510,9 +510,11 @@ export class ShopService {
       }
 
       // 5. Create Order record
+      const invoiceId = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${orderId.replace(/-/g, "").slice(-6).toUpperCase()}`;
       const order = await tx.order.create({
         data: {
           id: orderId,
+          invoiceId,
           userId: resolvedUserId,
           guestEmail: data.guestEmail || (isInternational ? "pending_paypal@infano.care" : undefined),
           guestName: data.guestName || (isInternational ? "PayPal Customer" : undefined),
@@ -929,9 +931,11 @@ export class ShopService {
 
     // 2. Create pending order record in DB
     const orderId = uuidv4();
+    const invoiceId = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${orderId.replace(/-/g, "").slice(-6).toUpperCase()}`;
     const order = await prisma.order.create({
       data: {
         id: orderId,
+        invoiceId,
         userId: data.userId,
         guestEmail: data.guestEmail,
         guestName: data.guestName,

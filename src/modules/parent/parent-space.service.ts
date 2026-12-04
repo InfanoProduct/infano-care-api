@@ -1,6 +1,7 @@
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
-import { normalizePhone } from "../../common/utils/phone.js";
+import { phonesMatch } from "../../common/utils/phone.js";
+import { SupportService } from "../support/support.service.js";
 
 function generateRef(prefix: string): string {
   const now = new Date();
@@ -8,19 +9,6 @@ function generateRef(prefix: string): string {
   const mm = String(now.getMonth() + 1).padStart(2, "0");
   const rand = String(Math.floor(1000 + Math.random() * 9000));
   return `${prefix}-${yy}${mm}-${rand}`;
-}
-
-function matchesGuestPhone(userPhone: string | null | undefined, guestPhone: string | null | undefined) {
-  if (!userPhone || !guestPhone) return false;
-
-  const normalizedUserPhone = normalizePhone(userPhone);
-  const normalizedGuestPhone = normalizePhone(guestPhone);
-  if (!normalizedUserPhone || !normalizedGuestPhone) return false;
-
-  return normalizedUserPhone === normalizedGuestPhone
-    || normalizedUserPhone.replace(/^\+91/, '') === normalizedGuestPhone.replace(/^\+91/, '')
-    || normalizedUserPhone === `+91${normalizedGuestPhone.replace(/^\+91/, '')}`
-    || normalizedGuestPhone === `+91${normalizedUserPhone.replace(/^\+91/, '')}`;
 }
 
 export class ParentSpaceService {
@@ -32,7 +20,15 @@ export class ParentSpaceService {
 
     const [userOrders, courseEnrollments, programEnrollments, refunds, issueReports, learners] = await Promise.all([
       prisma.order.findMany({
-        where: { userId, isActive: true },
+        where: {
+          userId,
+          isActive: true,
+          orderStatus: { not: "CANCELLED" },
+          OR: [
+            { paymentStatus: "COMPLETED" },
+            { paymentMethod: "COD" },
+          ],
+        },
         include: { items: { include: { product: true } } },
         orderBy: { createdAt: "desc" },
       }),
@@ -63,13 +59,21 @@ export class ParentSpaceService {
 
     const guestOrders = user?.phone
       ? await prisma.order.findMany({
-          where: { isActive: true, guestPhone: { not: null } },
+          where: {
+            isActive: true,
+            guestPhone: { not: null },
+            orderStatus: { not: "CANCELLED" },
+            OR: [
+              { paymentStatus: "COMPLETED" },
+              { paymentMethod: "COD" },
+            ],
+          },
           include: { items: { include: { product: true } } },
           orderBy: { createdAt: "desc" },
         })
       : [];
 
-    const matchedGuestOrders = guestOrders.filter((order) => matchesGuestPhone(user?.phone, order.guestPhone));
+    const matchedGuestOrders = guestOrders.filter((order) => phonesMatch(user?.phone, order.guestPhone));
     const dedupedOrders = [...userOrders, ...matchedGuestOrders].filter(
       (order, index, arr) => arr.findIndex((candidate) => candidate.id === order.id) === index
     );
@@ -126,7 +130,7 @@ export class ParentSpaceService {
           include: { items: { include: { product: true } } },
         })
       : null;
-    if (matchedGuestOrder && !matchesGuestPhone(user?.phone, matchedGuestOrder.guestPhone)) {
+    if (matchedGuestOrder && !phonesMatch(user?.phone, matchedGuestOrder.guestPhone)) {
       throw new AppError("Order not found.", 404);
     }
     const courseEnr = !order && !matchedGuestOrder ? await prisma.courseEnrollment.findFirst({ where: { id: orderId, userId } }) : null;
@@ -158,6 +162,17 @@ export class ParentSpaceService {
       },
     });
 
+    try {
+      await SupportService.createTicketFromRefund(refund, {
+        userId,
+        orderId: resolvedOrder?.id || orderId,
+        customerPhone: user?.phone || null,
+        productCategory: resolvedOrder ? "GENERAL" : "DIGITAL",
+      });
+    } catch {
+      // Keep refund submission resilient
+    }
+
     return refund;
   }
 
@@ -178,7 +193,7 @@ export class ParentSpaceService {
         })
       : null;
 
-    if (!order && (!matchedGuestOrder || !matchesGuestPhone(user?.phone, matchedGuestOrder.guestPhone))) {
+    if (!order && (!matchedGuestOrder || !phonesMatch(user?.phone, matchedGuestOrder.guestPhone))) {
       throw new AppError("Order not found.", 404);
     }
 
@@ -192,6 +207,16 @@ export class ParentSpaceService {
         status: "OPEN",
       },
     });
+
+    try {
+      await SupportService.createTicketFromOrderIssue(report, {
+        userId,
+        orderId,
+        customerPhone: user?.phone || null,
+      });
+    } catch {
+      // Keep issue report resilient
+    }
 
     return report;
   }
@@ -213,7 +238,7 @@ export class ParentSpaceService {
         })
       : null;
 
-    if (!order && (!matchedGuestOrder || !matchesGuestPhone(user?.phone, matchedGuestOrder.guestPhone))) {
+    if (!order && (!matchedGuestOrder || !phonesMatch(user?.phone, matchedGuestOrder.guestPhone))) {
       throw new AppError("Order not found.", 404);
     }
 
@@ -376,13 +401,29 @@ export class ParentSpaceService {
     if (!data.message || data.message.trim().length < 5) {
       throw new AppError("Please share a little more detail about your concern.", 400);
     }
-    return prisma.parentConcern.create({
+    const concern = await prisma.parentConcern.create({
       data: {
         userId,
         learnerId: data.learnerId || null,
         message: data.message.trim(),
       },
     });
+
+    try {
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { profile: { select: { displayName: true } } },
+      });
+      await SupportService.createTicketFromConcern(concern, {
+        displayName: user?.profile?.displayName || null,
+        email: user?.email || null,
+        phone: user?.phone || null,
+      });
+    } catch {
+      // Keep concern submission resilient
+    }
+
+    return concern;
   }
 }
 
