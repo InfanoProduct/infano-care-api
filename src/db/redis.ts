@@ -26,6 +26,11 @@ class MockRedis {
     return "OK";
   }
 
+  async set(key: string, value: string): Promise<string> {
+    this.store.set(key, { value });
+    return "OK";
+  }
+
   async get(key: string): Promise<string | null> {
     const item = this.store.get(key);
     if (!item) return null;

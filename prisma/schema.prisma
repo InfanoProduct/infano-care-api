@@ -145,6 +145,7 @@ model LearnerProfile {
   periodStatus     String?
   worries          String[]                @default([])
   avatar           String?
+  avatarLook       Json?
   flowersCount     Int                     @default(0)
   petalsCount      Int                     @default(0)
   streakDays       Int                     @default(0)
@@ -2353,4 +2354,176 @@ model SupportMessage {
   ticket         SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
 
   @@index([ticketId, createdAt])
+}
+
+// ── B1–B4 Unified Rewards Economy & Family Dashboard Models ───────────────────
+
+model Offering {
+  key              String   @id
+  name             String
+  shortName        String
+  ageBand          String
+  isFree           Boolean  @default(false)
+  requiresDelivery Boolean  @default(false)
+  colorBg          String
+  colorInk         String
+}
+
+model GardenLevel {
+  id                String @id
+  name              String
+  minLifetimePetals Int    @unique
+  sortOrder         Int
+}
+
+model RewardRule {
+  id             String  @id
+  offeringKey    String
+  eventType      String
+  label          String
+  petals         Int
+  capScope       String
+  entityKey      String?
+  maxOccurrences Int?
+  cadenceLabel   String  @default("")
+  status         String  @default("seed")
+  active         Boolean @default(true)
+
+  @@index([eventType, active])
+}
+
+model RewardBadge {
+  id                  String  @id
+  offeringKey         String
+  name                String
+  howToEarn           String
+  icon                String
+  colorBg             String
+  colorInk            String
+  bonusPetals         Int     @default(0)
+  metric              String
+  goal                Int
+  secretUntilEarned   Boolean @default(false)
+  showToParentDefault Boolean @default(true)
+  sortOrder           Int
+  status              String  @default("seed")
+  active              Boolean @default(true)
+
+  @@index([metric, active])
+}
+
+model ShopItem {
+  id              String  @id
+  category        String
+  name            String
+  pricePetals     Int
+  requiresBadgeId String?
+  freeOnSignup    Boolean @default(false)
+  icon            String  @default("✨")
+  sortOrder       Int
+  status          String  @default("seed")
+  active          Boolean @default(true)
+}
+
+model ChildEntitlement {
+  childId       String
+  offeringKey   String
+  status        String   @default("active") // active | awaiting_delivery | revoked
+  sourceOrderId String?
+  updatedAt     DateTime @updatedAt
+
+  @@id([childId, offeringKey])
+  @@index([childId])
+}
+
+model LearningEvent {
+  id         String   @id
+  childId    String
+  type       String
+  occurredAt DateTime
+  localDate  String
+  payload    Json     @default("{}")
+  receivedAt DateTime @default(now())
+  result     Json?
+
+  @@index([childId, occurredAt])
+}
+
+model ChildMetric {
+  childId String
+  metric  String
+  value   Int    @default(0)
+
+  @@id([childId, metric])
+}
+
+model ChildMetricEntity {
+  childId String
+  metric  String
+  entity  String
+
+  @@id([childId, metric, entity])
+}
+
+model RewardAward {
+  childId  String
+  ruleId   String
+  capKey   String
+  ledgerId String?
+
+  @@id([childId, ruleId, capKey])
+}
+
+model ChildWallet {
+  childId        String   @id
+  balance        Int      @default(0)
+  lifetimeEarned Int      @default(0)
+  spent          Int      @default(0)
+  levelId        String   @default("sprout")
+  updatedAt      DateTime @updatedAt
+}
+
+model ChildBadge {
+  childId          String
+  badgeId          String
+  earnedAt         DateTime @default(now())
+  sharedWithParent Boolean  @default(true)
+
+  @@id([childId, badgeId])
+}
+
+model ChildInventory {
+  childId    String
+  shopItemId String
+  acquiredAt DateTime @default(now())
+
+  @@id([childId, shopItemId])
+}
+
+model ChildActiveDay {
+  childId   String
+  localDate String
+
+  @@id([childId, localDate])
+}
+
+model ChildWish {
+  childId     String
+  offeringKey String
+  status      String   @default("open") // open | fulfilled | dismissed
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([childId, offeringKey])
+}
+
+model GiftCode {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  offeringKeys     String[]
+  recipientNote    String?
+  status           String    @default("ACTIVE") // ACTIVE | REDEEMED | EXPIRED
+  redeemedByUserId String?
+  redeemedAt       DateTime?
+  createdAt        DateTime  @default(now())
 }

@@ -26,6 +26,14 @@ export class EbooksController {
       const userId = (req as any).userId as string;
       const learnerId = typeof req.query.learnerId === "string" ? req.query.learnerId : undefined;
       const data = await EbooksService.getLibrary(userId, learnerId);
+      if (req.path === '/parent-library') {
+        res.json({ ...data, ebooks: data.ebooks.map(({ state, ...book }) => ({
+          ...book,
+          badgesEarned: [],
+          state: state ? { read: state.read } : null,
+        })) });
+        return;
+      }
       res.json(data);
     } catch (e) {
       next(e);

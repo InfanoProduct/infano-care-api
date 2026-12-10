@@ -60,6 +60,16 @@ export class CourseController {
     }
   }
 
+  static async getParentLessonPreview(req: Request, res: Response, next: NextFunction) {
+    try {
+      const lessonId = req.params.lessonId as string;
+      const { lesson, prevLesson, nextLesson } = await CourseService.getLessonDetail(lessonId, undefined, req.userId);
+      res.json({ lesson, prevLesson, nextLesson });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   static async saveWatchProgress(req: Request, res: Response, next: NextFunction) {
     try {
       const learnerId = req.params.learnerId as string;

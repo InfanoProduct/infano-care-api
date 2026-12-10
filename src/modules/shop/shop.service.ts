@@ -1565,6 +1565,20 @@ export class ShopService {
     return { received: true };
   }
 
+  static async getReceipt(userId: string, orderId: string) {
+    return prisma.order.findFirst({
+      where: { id: orderId, userId, OR: [{ paymentStatus: "COMPLETED" }, { paymentMethod: "COD" }] },
+      select: {
+        id: true, invoiceId: true, totalAmount: true, subtotal: true, deliveryCharge: true,
+        currency: true, paymentMethod: true, hasPhysicalItems: true, createdAt: true,
+        discountAmount: true, coupon: { select: { code: true } },
+        items: { select: { productId: true, price: true, quantity: true, product: {
+          select: { slug: true, title: true, type: true, format: true, imageUrl: true },
+        } } },
+      },
+    });
+  }
+
   static async getUserOrders(userId: string) {
     try {
       const user = await prisma.user.findUnique({

@@ -49,6 +49,11 @@ export const logger = pino({
     paths: [
       "req.headers.authorization",
       "req.headers.cookie",
+      'req.headers["x-parent-access"]',
+      "req.body.pin",
+      "req.body.currentPin",
+      "req.body.newPin",
+      "req.body.parentPin",
       "req.body.password",
       "req.body.refreshToken",
       "req.body.token",

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { ParentSpaceService } from "./parent-space.service.js";
+import { revokeParentAccess } from "../../common/middleware/parentAccess.js";
 
 const refundSchema = z.object({
   reason: z.string().min(1),
@@ -38,6 +39,28 @@ const pinChangeSchema = z.object({
 });
 
 export class ParentSpaceController {
+  static async getDashboardAccess(req: Request, res: Response, next: NextFunction) {
+    try {
+      const summary = await ParentSpaceService.getOrdersSummary(req.userId!);
+      const products = summary.orders
+        .filter((order) => order.paymentStatus === "COMPLETED")
+        .flatMap((order) => order.items.flatMap((item) => item.product ? [item.product] : []));
+      const offerings = [...products, ...products.flatMap((product) =>
+        Array.isArray(product.bundleItems) ? product.bundleItems : [])];
+      const hasOffering = (type: string) => offerings.some((offering) =>
+        offering && typeof offering === "object" && "type" in offering && offering.type === type);
+      res.set("Cache-Control", "no-store").json({
+        hasCourse: summary.courseEnrollments.some((enrollment) => enrollment.status === "ACTIVE") ||
+          hasOffering("COURSE") || products.some((product) => product.slug?.includes("hernext")),
+        hasEbook: hasOffering("EBOOK"),
+        hasDigital: summary.orders.some((order) => order.paymentStatus === "COMPLETED" && !order.hasPhysicalItems) ||
+          products.some((product) => product.format === "DIGITAL" || product.format === "HYBRID"),
+        hasBook: summary.orders.some((order) => order.items.some((item) => item.product?.type === "BOOK")),
+        hasRefund: summary.refunds.length > 0,
+      });
+    } catch (error) { next(error); }
+  }
+
   static async getOrdersSummary(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).userId as string;
@@ -110,6 +133,7 @@ export class ParentSpaceController {
       const userId = (req as any).userId as string;
       const body = pinChangeSchema.parse(req.body);
       const data = await ParentSpaceService.changeParentPin(userId, body.currentPin, body.newPin);
+      await revokeParentAccess(userId);
       res.json(data);
     } catch (e) {
       next(e);

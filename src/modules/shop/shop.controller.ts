@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ShopService } from "./shop.service.js";
+import { buildMerchantFeedXml } from "./merchant-feed.js";
 
 export class ShopController {
   static async getProducts(_req: Request, res: Response, next: NextFunction) {
@@ -130,6 +131,18 @@ export class ShopController {
     }
   }
 
+  static async getReceipt(req: Request, res: Response, next: NextFunction) {
+    try {
+      const orderId = req.params.orderId;
+      const receipt = typeof orderId === "string" ? await ShopService.getReceipt(req.userId!, orderId) : null;
+      if (!receipt) {
+        res.status(404).json({ error: "Order not found." });
+        return;
+      }
+      res.set("Cache-Control", "no-store").json(receipt);
+    } catch (error) { next(error); }
+  }
+
   static async adminGetRazorpayTransactions(req: Request, res: Response, next: NextFunction) {
     try {
       const { from, to } = req.query;
@@ -206,6 +219,22 @@ export class ShopController {
       }
       const result = await ShopService.handlePaypalWebhook(rawBody, req.headers);
       res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /shop/feed.xml
+   * Google Merchant Center RSS 2.0 XML product feed for all active products & offerings.
+   */
+  static async getMerchantFeedXml(req: Request, res: Response, next: NextFunction) {
+    try {
+      const siteUrl = (req.query.siteUrl as string) || process.env.FRONTEND_URL || "https://infano.care";
+      const xml = await buildMerchantFeedXml(siteUrl);
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.status(200).send(xml);
     } catch (error) {
       next(error);
     }

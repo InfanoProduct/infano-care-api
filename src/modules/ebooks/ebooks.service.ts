@@ -14,6 +14,14 @@ const INTERACTIVE_READERS: Record<string, { assetBase: string; totalPages: numbe
     assetBase: "/books/awkward-age",
     totalPages: 232,
   },
+  "my-body-my-bubble": {
+    assetBase: "/my-body-my-bubble",
+    totalPages: 61,
+  },
+};
+const OFFERING_PRODUCT_SLUG: Record<string, string> = {
+  ebook: "the-awkward-age-ebook",
+  bubble: "my-body-my-bubble-ebook",
 };
 
 export interface PurchasedEbookItem {
@@ -27,7 +35,7 @@ export interface PurchasedEbookItem {
   ageRange: string | null;
   totalPages: number | null;
   hasInteractiveReader: boolean;
-  purchasedAt: string;
+  purchasedAt: string | null;
   state: Record<string, unknown> | null;
   badgesEarned: Array<{ badgeId: string; earnedAt: string }>;
 }
@@ -52,7 +60,7 @@ export class EbooksService {
     if (!user) throw new AppError("User not found", 404);
 
     // Verify learner belongs to user if specified; otherwise pick first learner
-    let activeLearner = learnerId
+    const activeLearner = learnerId
       ? await prisma.learnerProfile.findFirst({
           where: { id: learnerId, parentId: userId },
         })
@@ -149,6 +157,39 @@ export class EbooksService {
             });
           }
         }
+      }
+    }
+
+    // Gifts and other grants can unlock an eBook without an order for this account.
+    if (activeLearner) {
+      const grants = await prisma.childEntitlement.findMany({
+        where: { childId: activeLearner.id, status: "active", offeringKey: { in: Object.keys(OFFERING_PRODUCT_SLUG) } },
+        select: { offeringKey: true },
+      });
+      const slugs = grants.flatMap(({ offeringKey }) => {
+        const slug = OFFERING_PRODUCT_SLUG[offeringKey];
+        const bookSlug = resolveBookSlug(slug);
+        return slug && bookSlug && !ebookMap.has(bookSlug) ? [slug] : [];
+      });
+      const products = slugs.length ? await prisma.product.findMany({
+        where: { slug: { in: slugs }, type: ProductType.EBOOK },
+      }) : [];
+      for (const product of products) {
+        const bookSlug = resolveBookSlug(product.slug);
+        if (!bookSlug) continue;
+        ebookMap.set(bookSlug, {
+          bookSlug,
+          productId: product.id,
+          productSlug: product.slug || bookSlug,
+          title: product.title,
+          subtitle: product.subtitle,
+          description: product.description,
+          imageUrl: product.imageUrl,
+          ageRange: product.ageRange,
+          totalPages: INTERACTIVE_READERS[bookSlug]?.totalPages ?? product.totalPages,
+          hasInteractiveReader: Boolean(INTERACTIVE_READERS[bookSlug]),
+          purchasedAt: null,
+        });
       }
     }
 

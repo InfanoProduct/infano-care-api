@@ -2,6 +2,7 @@ import { Router } from "express";
 import { CourseController } from "./course.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
 import { requireAdmin } from "../../common/middleware/requireAdmin.js";
+import { requireParentAccess } from "../../common/middleware/parentAccess.js";
 
 const router = Router();
 
@@ -29,7 +30,8 @@ router.post("/learner/:learnerId/badges/:badgeId/share", requireAuth, CourseCont
 router.post("/learner/:learnerId/myth-answered", requireAuth, CourseController.recordMythAnswered);
 
 // Parent-safe endpoints (progress, scores, badges, preview — never private journal/diary/worries)
-router.get("/parent/overview/:learnerId", requireAuth, CourseController.getParentOverview);
+router.get("/parent/overview/:learnerId", requireAuth, requireParentAccess, CourseController.getParentOverview);
+router.get("/parent/preview/:lessonId", requireAuth, requireParentAccess, CourseController.getParentLessonPreview);
 
 // Admin curriculum & course management endpoints
 router.post("/admin/seed", requireAuth, requireAdmin, CourseController.seedCourse);

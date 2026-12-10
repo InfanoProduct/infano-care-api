@@ -24,6 +24,7 @@ export const authenticate = (req: Request, res: Response, next: NextFunction) =>
     const userId = decoded.sub || decoded.id;
     (req as any).user = { id: userId };
     (req as any).userId = userId;
+    req.authSessionId = typeof decoded.sid === "string" ? decoded.sid : undefined;
     (req as any).userRole = decoded.role || 'TEEN';
     next();
   } catch (error) {

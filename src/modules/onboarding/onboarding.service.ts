@@ -291,7 +291,7 @@ export class OnboardingService {
     whatsappLessonNudge?: boolean;
     whatsappNudgeTime?: string;
   }) {
-    if (!data.parentPin || data.parentPin.length !== 4) {
+    if (typeof data.parentPin !== "string" || !/^\d{4}$/.test(data.parentPin)) {
       throw new AppError("A 4-digit parent PIN is required.", 400);
     }
 

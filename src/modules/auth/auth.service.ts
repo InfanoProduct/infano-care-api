@@ -81,12 +81,12 @@ export function computeAge(birthMonth: number, birthYear: number): number {
   return age;
 }
 
-function signAccessToken(payload: object): string {
-  return jwt.sign(payload, JWT_ACCESS_SECRET, { expiresIn: ACCESS_TOKEN_TTL });
+function signAccessToken(payload: object, sid: string): string {
+  return jwt.sign({ ...payload, sid }, JWT_ACCESS_SECRET, { expiresIn: ACCESS_TOKEN_TTL });
 }
 
-function signRefreshToken(payload: object, jti: string): string {
-  return jwt.sign({ ...payload, jti }, JWT_REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_TTL });
+function signRefreshToken(payload: object, jti: string, sid = jti): string {
+  return jwt.sign({ ...payload, jti, sid }, JWT_REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_TTL });
 }
 
 // ─── Auth Service ─────────────────────────────────────────────────────────────
@@ -359,7 +359,7 @@ export class AuthService {
       obStep: finalUser.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, finalUser.id);
@@ -500,7 +500,7 @@ export class AuthService {
       obStep: finalUser.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, finalUser.id);
@@ -594,8 +594,9 @@ export class AuthService {
       accountStatus: user.accountStatus,
       obStep: user.onboardingStep
     };
-    const newAccess = signAccessToken(tokenPayloadBase);
-    const newRefresh = signRefreshToken(tokenPayloadBase, newJti);
+    const sid = typeof payload.sid === "string" ? payload.sid : jti;
+    const newAccess = signAccessToken(tokenPayloadBase, sid);
+    const newRefresh = signRefreshToken(tokenPayloadBase, newJti, sid);
 
     await redis.setex(`rt:${newJti}`, 30 * 24 * 60 * 60, user.id);
 
@@ -612,6 +613,7 @@ export class AuthService {
     try {
       const payload: any = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
       await redis.del(`rt:${payload.jti}`);
+      await redis.del(`parent-access:${payload.sid ?? payload.jti}`);
     } catch {
       // Already expired — treat as success
     }
@@ -658,7 +660,7 @@ export class AuthService {
       obStep: user.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, user.id);

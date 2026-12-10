@@ -908,16 +908,31 @@ export class CourseService {
       }),
     ]);
 
-    const completedSet = new Set<string>(learner.completedLessons || []);
-    let totalWatchMinutes = 0;
+    const lessons = course?.chapters.flatMap((chapter) => chapter.lessons) ?? [];
+    const lessonsById = new Map(lessons.map((lesson) => [lesson.id, lesson]));
+    const completedSet = new Set((learner.completedLessons ?? []).filter((id) => lessonsById.has(id)));
+    let watchedSeconds = 0;
+    let missingDuration = false;
     for (const p of progressRows) {
-      if (p.completedAt) completedSet.add(p.lessonId);
-      totalWatchMinutes += Math.round(((p.watchPercent || 0) / 100) * 15);
+      const lesson = lessonsById.get(p.lessonId);
+      if (!lesson) continue;
+      if (p.completedAt || ["watch", "play", "discover", "reflect"].every((step) => p.stepsDone.includes(step))) {
+        completedSet.add(p.lessonId);
+      }
+      if (p.watchPercent > 0) {
+        const video = lesson.video as { duration_seconds?: unknown } | null;
+        const duration = video?.duration_seconds;
+        if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
+          watchedSeconds += Math.min(p.watchPercent, 100) * duration / 100;
+        } else {
+          missingDuration = true;
+        }
+      }
     }
 
-    const totalLessons = course?.chapters.reduce((sum, ch) => sum + ch.lessons.length, 0) || 15;
+    const totalLessons = lessons.length;
     const completedCount = completedSet.size;
-    const percentComplete = Math.round((completedCount / totalLessons) * 100);
+    const percentComplete = totalLessons ? Math.round((completedCount / totalLessons) * 100) : 0;
 
     const passedCheckins = new Set<string>();
     const bestScores: Record<string, number> = {};
@@ -946,7 +961,7 @@ export class CourseService {
         badgeId: ch.badgeId,
         completedLessons: chCompleted,
         totalLessons: chTotal,
-        percent: Math.round((chCompleted / chTotal) * 100),
+        percent: chTotal ? Math.round((chCompleted / chTotal) * 100) : 0,
         checkinPassed,
         bestCheckinScore: bestScore ?? null,
         lessons: ch.lessons.map((l) => ({
@@ -979,7 +994,7 @@ export class CourseService {
         completedLessons: completedCount,
         totalLessons,
         percentComplete,
-        estimatedMinutesLearned: totalWatchMinutes,
+        estimatedMinutesLearned: missingDuration ? null : Math.round(watchedSeconds / 60),
         earnedBadgesCount: badgeAwards.length,
         totalBadgesCount: totalBadges,
       },
