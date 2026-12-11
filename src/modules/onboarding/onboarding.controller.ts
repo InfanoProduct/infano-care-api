@@ -133,14 +133,6 @@ export class OnboardingController {
     } catch (error) { next(error); }
   }
 
-  static async addLearner(req: Request, res: Response, next: NextFunction) {
-    try {
-      const userId = (req as any).user?.id || (req as any).userId;
-      const result = await OnboardingService.addLearner(userId, req.body);
-      res.status(201).json(result);
-    } catch (e) { next(e); }
-  }
-
   static async getOnboardingStatus(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).user?.id || (req as any).userId;
