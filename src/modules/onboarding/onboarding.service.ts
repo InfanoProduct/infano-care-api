@@ -352,32 +352,6 @@ export class OnboardingService {
     return { learners };
   }
 
-  static async addLearner(userId: string, data: {
-    name: string;
-    age: string;
-    periodStatus?: string;
-    worries?: string[];
-  }) {
-    if (!data.name || !data.name.trim()) {
-      throw new AppError("Learner's name is required.", 400);
-    }
-
-    const learner = await prisma.learnerProfile.create({
-      data: {
-        parentId: userId,
-        name: data.name.trim(),
-        age: data.age || "11",
-        periodStatus: data.periodStatus || null,
-        worries: data.worries || [],
-        flowersCount: 0,
-        petalsCount: 0,
-        streakDays: 1,
-      },
-    });
-
-    return { success: true, learner };
-  }
-
   /**
    * Reset Parent PIN via OTP identity verification.
    * Step 1 — request: sends OTP to the parent's registered phone/email.

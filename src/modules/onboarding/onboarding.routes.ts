@@ -136,6 +136,5 @@ router.post("/verify-pin", rateLimit({
 router.post("/reset-pin/request",  OnboardingController.requestPinReset);
 router.post("/reset-pin/confirm",  OnboardingController.confirmPinReset);
 router.get("/learners",          OnboardingController.getLearners);
-router.post("/learners",         OnboardingController.addLearner);
 
 export default router;
