@@ -2,7 +2,6 @@ import { Router } from "express";
 import { OnboardingController } from "./onboarding.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
 import { rateLimit } from "express-rate-limit";
-import { requireParentAccess } from "../../common/middleware/parentAccess.js";
 
 const router = Router();
 
@@ -124,7 +123,7 @@ router.post("/complete",        OnboardingController.completeOnboarding);
 router.get("/status",            OnboardingController.getOnboardingStatus);
 router.post("/parent-consent",   OnboardingController.saveParentConsent);
 router.post("/daughter-profile", OnboardingController.saveDaughterProfile);
-router.post("/parent-space",     requireParentAccess, OnboardingController.saveParentSpace);
+router.post("/parent-space",     OnboardingController.saveParentSpace);
 router.get("/parent-access",    OnboardingController.getParentAccess);
 router.delete("/parent-access", OnboardingController.leaveParentSpace);
 router.post("/verify-pin", rateLimit({
