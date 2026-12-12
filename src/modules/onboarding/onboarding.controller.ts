@@ -95,7 +95,6 @@ export class OnboardingController {
     try {
       const userId = (req as any).user?.id || (req as any).userId;
       const result = await OnboardingService.saveParentSpace(userId, req.body);
-      await revokeParentAccess(userId);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }

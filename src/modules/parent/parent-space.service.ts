@@ -389,12 +389,22 @@ export class ParentSpaceService {
   }
 
   static async deleteLearnerProfile(userId: string, learnerId: string) {
-    const learner = await prisma.learnerProfile.findUnique({ where: { id: learnerId } });
-    if (!learner || learner.parentId !== userId) {
-      throw new AppError("Learner profile not found.", 404);
-    }
-    await prisma.learnerProfile.delete({ where: { id: learnerId } });
-    return { success: true };
+    return prisma.$transaction(async (tx) => {
+      const deleted = await tx.learnerProfile.deleteMany({ where: { id: learnerId, parentId: userId } });
+      if (!deleted.count) throw new AppError("Learner profile not found.", 404);
+
+      const learners = await tx.learnerProfile.findMany({
+        where: { parentId: userId },
+        orderBy: { createdAt: "asc" },
+      });
+      if (!learners.length) {
+        await tx.user.update({
+          where: { id: userId },
+          data: { accountStatus: "PENDING_SETUP", onboardingStep: 0, onboardingCompletedAt: null },
+        });
+      }
+      return { success: true, learners };
+    }, { isolationLevel: "Serializable" });
   }
 
   static async submitConcern(userId: string, data: { message: string; learnerId?: string }) {

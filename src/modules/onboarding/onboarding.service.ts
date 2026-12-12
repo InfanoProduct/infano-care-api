@@ -251,6 +251,7 @@ export class OnboardingService {
       where: { parentId: userId },
     });
 
+    const firstProfile = !learner;
     if (learner) {
       learner = await prisma.learnerProfile.update({
         where: { id: learner.id },
@@ -278,39 +279,58 @@ export class OnboardingService {
 
     await prisma.user.update({
       where: { id: userId },
-      data: { onboardingStep: 3 },
+      data: {
+        onboardingStep: 3,
+        ...(firstProfile ? { onboardingCompletedAt: null, accountStatus: "PENDING_SETUP" as const } : {}),
+      },
     });
 
     return { success: true, learner, onboardingStep: 3 };
   }
 
   static async saveParentSpace(userId: string, data: {
-    parentPin: string;
+    parentPin?: string;
     learningStyle?: string;
     whatsappWeeklySummary?: boolean;
     whatsappLessonNudge?: boolean;
     whatsappNudgeTime?: string;
   }) {
-    if (typeof data.parentPin !== "string" || !/^\d{4}$/.test(data.parentPin)) {
-      throw new AppError("A 4-digit parent PIN is required.", 400);
-    }
+    const user = await prisma.$transaction(async (tx) => {
+      const setup = {
+        id: userId,
+        accountStatus: "PENDING_SETUP" as const,
+        onboardingStep: 3,
+        onboardingCompletedAt: null,
+        parentConsent: true,
+        learners: { some: {} },
+      };
+      const account = await tx.user.findFirst({ where: setup, select: { parentPin: true } });
+      if (!account) throw new AppError("Parent setup is not pending.", 409);
 
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        parentPin: data.parentPin,
-        learningStyle: data.learningStyle || "side_by_side",
-        whatsappWeeklySummary: data.whatsappWeeklySummary ?? true,
-        whatsappLessonNudge: data.whatsappLessonNudge ?? true,
-        whatsappNudgeTime: data.whatsappNudgeTime || "6:30 PM",
-        accountStatus: "ACTIVE",
-        onboardingStep: 4,
-        onboardingCompletedAt: new Date(),
-      },
-      include: {
-        learners: true,
-        profile: true,
-      },
+      const newPin = account.parentPin ? undefined : data.parentPin;
+      if (!account.parentPin && (typeof newPin !== "string" || !/^\d{4}$/.test(newPin))) {
+        throw new AppError("A 4-digit parent PIN is required.", 400);
+      }
+
+      // A setup session can create a PIN, but never replace an existing one.
+      const saved = await tx.user.updateMany({
+        where: { ...setup, parentPin: account.parentPin },
+        data: {
+          ...(newPin ? { parentPin: newPin } : {}),
+          learningStyle: data.learningStyle || "side_by_side",
+          whatsappWeeklySummary: data.whatsappWeeklySummary ?? true,
+          whatsappLessonNudge: data.whatsappLessonNudge ?? true,
+          whatsappNudgeTime: data.whatsappNudgeTime || "6:30 PM",
+          accountStatus: "ACTIVE",
+          onboardingStep: 4,
+          onboardingCompletedAt: new Date(),
+        },
+      });
+      if (!saved.count) throw new AppError("Parent setup has changed. Refresh and try again.", 409);
+      return tx.user.findUniqueOrThrow({
+        where: { id: userId },
+        include: { learners: true, profile: true },
+      });
     });
 
     return {
