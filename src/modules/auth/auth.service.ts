@@ -9,9 +9,14 @@ import { AppError } from "../../common/middleware/errorHandler.js";
 import { logger } from "../../config/logger.js";
 import { normalizePhone } from "../../common/utils/phone.js";
 
-const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
-const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || "infano_refresh_secret_dev";
-const JWT_TEMP_SECRET = process.env.JWT_TEMP_SECRET || "infano_temp_secret_dev";
+const isProd = process.env.NODE_ENV === "production";
+const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || (isProd ? "" : "infano_access_secret_dev");
+const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || (isProd ? "" : "infano_refresh_secret_dev");
+const JWT_TEMP_SECRET = process.env.JWT_TEMP_SECRET || (isProd ? "" : "infano_temp_secret_dev");
+
+if (isProd && (!JWT_ACCESS_SECRET || !JWT_REFRESH_SECRET || !JWT_TEMP_SECRET)) {
+  throw new Error("Missing required JWT secret environment variables in production.");
+}
 
 const OTP_TTL_SECONDS = 10 * 60;   // 10 min
 const OTP_RATE_LIMIT = 3;         // max attempts per window
@@ -19,6 +24,35 @@ const OTP_RATE_WINDOW_SEC = 15 * 60;   // 15 min window
 const ACCESS_TOKEN_TTL = "24h";
 const REFRESH_TOKEN_TTL = "30d";
 const TEMP_TOKEN_TTL = "15m";
+
+function getPhoneMatchVariants(phone?: string | null): string[] {
+  if (!phone) return [];
+
+  const cleaned = String(phone).replace(/[^\d+]/g, '').trim();
+  if (!cleaned) return [];
+
+  const normalized = normalizePhone(cleaned);
+  const variants = new Set<string>();
+  if (normalized) variants.add(normalized);
+
+  const withoutPlus = normalized.replace(/^\+/, '');
+  if (withoutPlus) {
+    variants.add(withoutPlus);
+    if (withoutPlus.startsWith('91')) {
+      variants.add(withoutPlus.slice(2));
+      variants.add(`+${withoutPlus}`);
+      variants.add(`+91${withoutPlus.slice(2)}`);
+    }
+  }
+
+  if (normalized.startsWith('+91')) {
+    const local = normalized.slice(3);
+    variants.add(local);
+    variants.add(`91${local}`);
+  }
+
+  return [...variants].filter(Boolean);
+}
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -47,12 +81,12 @@ export function computeAge(birthMonth: number, birthYear: number): number {
   return age;
 }
 
-function signAccessToken(payload: object): string {
-  return jwt.sign(payload, JWT_ACCESS_SECRET, { expiresIn: ACCESS_TOKEN_TTL });
+function signAccessToken(payload: object, sid: string): string {
+  return jwt.sign({ ...payload, sid }, JWT_ACCESS_SECRET, { expiresIn: ACCESS_TOKEN_TTL });
 }
 
-function signRefreshToken(payload: object, jti: string): string {
-  return jwt.sign({ ...payload, jti }, JWT_REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_TTL });
+function signRefreshToken(payload: object, jti: string, sid = jti): string {
+  return jwt.sign({ ...payload, jti, sid }, JWT_REFRESH_SECRET, { expiresIn: REFRESH_TOKEN_TTL });
 }
 
 // ─── Auth Service ─────────────────────────────────────────────────────────────
@@ -87,6 +121,23 @@ export class AuthService {
       await redis.setex(`otp:${finalPhone}`, OTP_TTL_SECONDS, hashOtp("0000"));
       return;
     }
+
+    // 3b. Redis per-phone cooldown & send cap (protects unregistered numbers from SMS bombing)
+    const cooldownKey = `otp:cooldown:${finalPhone}`;
+    const inCooldown = await redis.get(cooldownKey).catch(() => null);
+    if (inCooldown) {
+      throw new AppError("Please wait 30 seconds before requesting another OTP.", 429);
+    }
+    const sendCountKey = `otp:send_count:${finalPhone}`;
+    const sendCount = await redis.incr(sendCountKey).catch(() => 1);
+    if (sendCount === 1) {
+      await redis.expire(sendCountKey, OTP_RATE_WINDOW_SEC).catch(() => {});
+    }
+    if (sendCount > 5) {
+      throw new AppError("Too many OTP requests for this number. Please try again in 15 minutes.", 429);
+    }
+    await redis.setex(cooldownKey, 30, "1").catch(() => {});
+    await redis.del(`otp:verify_fail:${finalPhone}`).catch(() => {});
 
     // 4. Rule 3: Rate Limiting (1-minute cooldown + 5 retries in 24h)
     const now = new Date();
@@ -137,7 +188,7 @@ export class AuthService {
   }
 
   // ── 2. Verify OTP ───────────────────────────────────────────────────────────
-  static async verifyOtp(phone: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null }> {
+  static async verifyOtp(phone: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
     const finalPhone = normalizePhone(phone);
 
     // Select all potential fields to satisfy type requirements across logical paths
@@ -155,6 +206,23 @@ export class AuthService {
         role: true,
         birthMonth: true,
         birthYear: true,
+        parentPin: true,
+        parentConsent: true,
+        learningStyle: true,
+        learners: {
+          select: {
+            id: true,
+            name: true,
+            age: true,
+            periodStatus: true,
+            worries: true,
+            flowersCount: true,
+            petalsCount: true,
+            streakDays: true,
+            completedLessons: true,
+            lastActiveAt: true
+          }
+        },
         peerApplication: { select: { status: true } },
         profile: { select: { displayName: true, pronouns: true, totalPoints: true, totalCoins: true, avatarUrl: true } }
       }
@@ -162,17 +230,43 @@ export class AuthService {
 
     const isTest = user?.isTestNumber === true;
 
-    // 1. Test Number -> Allow ANY OTP or 0000
+    if (!/^\d{4}$/.test(String(otp || "").trim())) {
+      throw new AppError("Please enter a valid 4-digit OTP.", 400);
+    }
+
+    const failKey = `otp:verify_fail:${finalPhone}`;
+    const failCount = Number((await redis.get(failKey).catch(() => 0)) || 0);
+    if (failCount >= 5) {
+      await redis.del(`otp:${finalPhone}`).catch(() => {});
+      throw new AppError("Too many failed OTP attempts. Please request a new OTP.", 429);
+    }
+
+    const recordVerifyFailure = async () => {
+      const nextFails = await redis.incr(failKey).catch(() => 1);
+      if (nextFails === 1) {
+        await redis.expire(failKey, OTP_TTL_SECONDS).catch(() => {});
+      }
+    };
+
+    // 1. Test Number -> Require exact 0000 OTP
     if (isTest) {
-      logger.info({ phone: finalPhone }, "[AUTH] Test number detected - allowing OTP verification (default 0000)");
-      // Bypass external verification for test users
+      if (otp !== "0000") {
+        await recordVerifyFailure();
+        throw new AppError("Invalid OTP. Please try again.", 400);
+      }
+      logger.info({ phone: finalPhone }, "[AUTH] Test number verified with 0000");
     } else if (process.env.SMS_PROVIDER === "mock") {
       const storedHash = await redis.get(`otp:${finalPhone}`);
       if (!storedHash || storedHash !== hashOtp(otp)) {
+        await recordVerifyFailure();
         throw new AppError("Invalid OTP. Please try again.", 400);
       }
     } else {
-      const apiKey = process.env.TWOFACTOR_API_KEY || "29813cba-6fdc-11ef-8b17-0200cd936042";
+      const apiKey = process.env.TWOFACTOR_API_KEY;
+      if (!apiKey) {
+        logger.error("[AUTH] TWOFACTOR_API_KEY is missing");
+        throw new AppError("SMS verification service is not configured.", 500);
+      }
       const mobile = finalPhone.replace("+", "");
       const encodedPhone = encodeURIComponent(mobile);
       const verifyUrl = `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY3/${encodedPhone}/${otp}`;
@@ -180,9 +274,12 @@ export class AuthService {
       const res = await fetch(verifyUrl);
       const data = await res.json() as any;
       if (data.Status !== "Success") {
+        await recordVerifyFailure();
         throw new AppError("OTP Authentication failed. Please retry...", 400);
       }
     }
+
+    await redis.del(failKey).catch(() => {});
 
     // OTP verified successfully (or bypassed for test)
     if (user) {
@@ -201,12 +298,13 @@ export class AuthService {
       finalUser = await prisma.user.create({
         data: {
           phone: finalPhone,
-          isTestNumber: false,
+          isTestNumber: isTest,
+          role: "PARENT",
           accountStatus: "PENDING_SETUP",
           onboardingStep: 1,
           profile: {
             create: {
-              displayName: "",
+              displayName: "Parent",
               totalPoints: 0,
             }
           }
@@ -220,35 +318,36 @@ export class AuthService {
           onboardingCompletedAt: true,
           otpSendOn: true,
           otpRetryCount: true,
-          role: true
+          role: true,
+          parentPin: true,
+          parentConsent: true,
+          learningStyle: true,
+          learners: true,
+          profile: true
         }
       });
       logger.info({ userId: finalUser.id }, "Created new user via OTP verify");
     }
 
-    // Link guest orders and webinar registrations to this user
+    // Link guest orders to this user
     try {
+      const phoneVariants = getPhoneMatchVariants(finalPhone);
+      const orderPhoneWhere = phoneVariants.length > 0
+        ? { OR: phoneVariants.map((variant) => ({ guestPhone: variant })) }
+        : { guestPhone: finalPhone };
+
       await prisma.order.updateMany({
         where: {
-          guestPhone: finalPhone,
+          ...orderPhoneWhere,
           userId: { not: finalUser.id }
         },
         data: {
           userId: finalUser.id
         }
       });
-      await prisma.webinarRegistration.updateMany({
-        where: {
-          guestPhone: finalPhone,
-          userId: { not: finalUser.id }
-        },
-        data: {
-          userId: finalUser.id
-        }
-      });
-      logger.info({ userId: finalUser.id, phone: finalPhone }, "Linked guest orders/registrations to user");
+      logger.info({ userId: finalUser.id, phone: finalPhone }, "Linked guest orders to user");
     } catch (linkErr) {
-      logger.error({ err: linkErr, userId: finalUser.id }, "Failed to link guest orders/registrations during verifyOtp");
+      logger.error({ err: linkErr, userId: finalUser.id }, "Failed to link guest orders during verifyOtp");
     }
 
     const jti = crypto.randomUUID();
@@ -260,15 +359,14 @@ export class AuthService {
       obStep: finalUser.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, finalUser.id);
 
     const isFullyOnboarded = Boolean(
-      finalUser.accountStatus === "ACTIVE" ||
-      finalUser.onboardingCompletedAt !== null ||
-      (finalUser.profile?.displayName && finalUser.profile.displayName.trim().length > 0)
+      (finalUser.accountStatus === "ACTIVE" || finalUser.onboardingCompletedAt !== null) &&
+      (finalUser.learners && finalUser.learners.length > 0)
     );
 
     return {
@@ -282,6 +380,8 @@ export class AuthService {
       isOnboardingCompleted: isFullyOnboarded,
       role: finalUser.role,
       userId: finalUser.id,
+      hasParentPin: Boolean(finalUser.parentPin),
+      learners: finalUser.learners || [],
       peerApplicationStatus: finalUser.peerApplication?.status || 'none',
       profile: finalUser.profile ?? null,
       contentTier: finalUser.contentTier ?? null
@@ -317,7 +417,7 @@ export class AuthService {
   }
 
   // ── 2b. Verify Email OTP ──────────────────────────────────────────────────
-  static async verifyEmailOtp(email: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null }> {
+  static async verifyEmailOtp(email: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
     const finalEmail = email.trim().toLowerCase();
     logger.info({ email: finalEmail }, "[AUTH] verifyEmailOtp request received");
 
@@ -375,7 +475,7 @@ export class AuthService {
       logger.info({ userId: finalUser.id, email: finalEmail }, "Created new user via Email OTP verify");
     }
 
-    // Link guest orders and webinar registrations to this user
+    // Link guest orders to this user
     try {
       await prisma.order.updateMany({
         where: {
@@ -386,18 +486,9 @@ export class AuthService {
           userId: finalUser.id
         }
       });
-      await prisma.webinarRegistration.updateMany({
-        where: {
-          guestEmail: finalEmail,
-          userId: { not: finalUser.id }
-        },
-        data: {
-          userId: finalUser.id
-        }
-      });
-      logger.info({ userId: finalUser.id, email: finalEmail }, "Linked guest orders/registrations to user by email");
+      logger.info({ userId: finalUser.id, email: finalEmail }, "Linked guest orders to user by email");
     } catch (linkErr) {
-      logger.error({ err: linkErr, userId: finalUser.id }, "Failed to link guest orders/registrations during verifyEmailOtp");
+      logger.error({ err: linkErr, userId: finalUser.id }, "Failed to link guest orders during verifyEmailOtp");
     }
 
     const jti = crypto.randomUUID();
@@ -409,7 +500,7 @@ export class AuthService {
       obStep: finalUser.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, finalUser.id);
@@ -503,8 +594,9 @@ export class AuthService {
       accountStatus: user.accountStatus,
       obStep: user.onboardingStep
     };
-    const newAccess = signAccessToken(tokenPayloadBase);
-    const newRefresh = signRefreshToken(tokenPayloadBase, newJti);
+    const sid = typeof payload.sid === "string" ? payload.sid : jti;
+    const newAccess = signAccessToken(tokenPayloadBase, sid);
+    const newRefresh = signRefreshToken(tokenPayloadBase, newJti, sid);
 
     await redis.setex(`rt:${newJti}`, 30 * 24 * 60 * 60, user.id);
 
@@ -521,6 +613,7 @@ export class AuthService {
     try {
       const payload: any = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
       await redis.del(`rt:${payload.jti}`);
+      await redis.del(`parent-access:${payload.sid ?? payload.jti}`);
     } catch {
       // Already expired — treat as success
     }
@@ -567,7 +660,7 @@ export class AuthService {
       obStep: user.onboardingStep
     };
 
-    const accessToken = signAccessToken(tokenPayloadBase);
+    const accessToken = signAccessToken(tokenPayloadBase, jti);
     const refreshToken = signRefreshToken(tokenPayloadBase, jti);
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, user.id);
@@ -670,5 +763,48 @@ export class AuthService {
       tempPassword: rawTempPassword,
       message: "A new temporary password has been generated successfully.",
     };
+  }
+
+  /**
+   * Verify phone OTP without issuing tokens — used for PIN reset identity check.
+   */
+  static async verifyOtpOnly(phone: string, otp: string): Promise<void> {
+    const finalPhone = normalizePhone(phone);
+    const isTest = (await prisma.user.findUnique({ where: { phone: finalPhone }, select: { isTestNumber: true } }))?.isTestNumber === true;
+
+    if (isTest) return; // Test numbers bypass OTP
+
+    if (process.env.SMS_PROVIDER === "mock") {
+      const storedHash = await redis.get(`otp:${finalPhone}`);
+      if (!storedHash || storedHash !== hashOtp(otp)) {
+        throw new AppError("Invalid or expired verification code.", 400);
+      }
+    } else {
+      const apiKey = process.env.TWOFACTOR_API_KEY || "29813cba-6fdc-11ef-8b17-0200cd936042";
+      const mobile = finalPhone.replace("+", "");
+      const encodedPhone = encodeURIComponent(mobile);
+      const verifyUrl = `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY3/${encodedPhone}/${otp}`;
+      const res = await fetch(verifyUrl);
+      const data = await res.json() as any;
+      if (data.Status !== "Success") {
+        throw new AppError("Invalid or expired verification code.", 400);
+      }
+    }
+
+    await redis.del(`otp:${finalPhone}`);
+  }
+
+  /**
+   * Verify email OTP without issuing tokens — used for PIN reset identity check.
+   */
+  static async verifyEmailOtpOnly(email: string, otp: string): Promise<void> {
+    const finalEmail = email.trim().toLowerCase();
+    const storedHash = await redis.get(`otp:email:${finalEmail}`);
+    if (!storedHash || storedHash !== hashOtp(otp)) {
+      if (process.env.SMS_PROVIDER !== "mock" || otp !== "1234") {
+        throw new AppError("Invalid or expired verification code.", 400);
+      }
+    }
+    await redis.del(`otp:email:${finalEmail}`);
   }
 }

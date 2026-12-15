@@ -1,4 +1,5 @@
 import { prisma } from "../../db/client.js";
+import { redis } from "../../db/redis.js";
 import { ShopService, invalidateShopCache } from "../shop/shop.service.js";
 import bcrypt from "bcryptjs";
 import { UserRole, Prisma } from "@prisma/client";
@@ -14,106 +15,20 @@ const razorpay = new Razorpay({
   key_secret: env.RAZORPAY_KEY_SECRET || "",
 });
 
+// Fast in-memory cache for admin dashboard stats (30-second TTL)
+const statsCache = new Map<string, { data: any; expiresAt: number }>();
+
 export class AdminService {
   static async getStats(startDate?: Date, endDate?: Date) {
+    const cacheKey = `${startDate?.getTime() || 'all'}_${endDate?.getTime() || 'all'}`;
+    const cached = statsCache.get(cacheKey);
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
+
     const dateFilter = startDate && endDate ? { gte: startDate, lte: endDate } : undefined;
 
-    // 1. Module Counts (Overall Lifetime Totals) - executed as a batched transaction
-    const [
-      totalMembers,
-      activeConsultations,
-      totalJourneys,
-      totalEpisodes,
-      totalEnquiries,
-      learningPrograms,
-      books,
-      blogs,
-      schools,
-      orders
-    ] = await prisma.$transaction([
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] } } }),
-      prisma.expertSessionSchedule.count({ where: { status: "SCHEDULED", programId: null } }),
-      prisma.creativeJourney.count(),
-      prisma.creativeEpisode.count(),
-      prisma.enquiry.count(),
-      prisma.program.count(),
-      prisma.book.count(),
-      prisma.blogPost.count({ where: { isDeleted: false } }),
-      prisma.school.count(),
-      prisma.order.count()
-    ]);
-
-    // 2. Financial Metrics & Breakdown
-    const [bookRevenueResult, programRevenueResult, expertRevenueResult] = await prisma.$transaction([
-      prisma.order.aggregate({
-        _sum: { totalAmount: true },
-        where: { orderStatus: { not: "CANCELLED" }, ...(dateFilter ? { createdAt: dateFilter } : {}) }
-      }),
-      prisma.programEnrollment.aggregate({
-        _sum: { pricePaid: true },
-        where: dateFilter ? { createdAt: dateFilter } : {}
-      }),
-      prisma.expertSessionSchedule.aggregate({
-        _sum: { amount: true },
-        where: { status: { not: "CANCELLED" }, programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) }
-      })
-    ]);
-
-    const bookRevenue = bookRevenueResult._sum.totalAmount || 0;
-    const programRevenue = programRevenueResult._sum.pricePaid || 0;
-    const expertRevenue = expertRevenueResult._sum.amount || 0;
-    const totalRevenue = bookRevenue + programRevenue + expertRevenue;
-
-    // 3. Recent Activity Collections
-    const [recentOrders, recentSchools, recentBookings, recentPrograms] = await Promise.all([
-      prisma.order.findMany({
-        take: 5,
-        orderBy: { createdAt: "desc" },
-        where: dateFilter ? { createdAt: dateFilter } : {},
-        include: {
-          user: {
-            select: {
-              username: true,
-              profile: {
-                select: { displayName: true }
-              }
-            }
-          }
-        }
-      }),
-      prisma.school.findMany({
-        take: 5,
-        orderBy: { mouSignedDate: "desc" },
-        where: dateFilter ? { createdAt: dateFilter } : {}
-      }),
-      prisma.expertSessionSchedule.findMany({
-        take: 5,
-        where: { programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) },
-        orderBy: { createdAt: "desc" },
-        include: {
-          user: {
-            select: { profile: { select: { displayName: true } }, username: true }
-          },
-          expert: {
-            select: { profile: { select: { displayName: true } }, username: true }
-          }
-        }
-      }),
-      prisma.program.findMany({
-        take: 5,
-        orderBy: { createdAt: "desc" },
-        where: dateFilter ? { createdAt: dateFilter } : {},
-        include: {
-          enrollments: {
-            select: {
-              pricePaid: true
-            }
-          }
-        }
-      })
-    ]);
-
-    // 4. Dynamic Growth Percentages (Last 30 Days vs Preceding 30 Days OR Selected Range vs Preceding Duration)
+    // 1. Dynamic Growth Dates
     let currentStart = new Date();
     currentStart.setDate(currentStart.getDate() - 30);
     let currentEnd = new Date();
@@ -141,43 +56,182 @@ export class AdminService {
       return `${arrow} ${Math.abs(Math.round(pct))}%`;
     };
 
+    // 2. Trend Dates
+    const sixMonthsAgo = new Date();
+    sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 5);
+    sixMonthsAgo.setDate(1);
+    sixMonthsAgo.setHours(0, 0, 0, 0);
+
+    const trendUsersPromise = (startDate && endDate)
+      ? prisma.user.findMany({
+          where: {
+            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
+            createdAt: { gte: startDate, lte: endDate }
+          },
+          select: { createdAt: true }
+        })
+      : prisma.user.findMany({
+          where: {
+            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
+            createdAt: { gte: sixMonthsAgo }
+          },
+          select: { createdAt: true }
+        });
+
+    const trendOrdersPromise = (startDate && endDate)
+      ? prisma.order.findMany({
+          where: {
+            orderStatus: { not: "CANCELLED" },
+            createdAt: { gte: startDate, lte: endDate }
+          },
+          select: { createdAt: true, totalAmount: true }
+        })
+      : prisma.order.findMany({
+          where: {
+            orderStatus: { not: "CANCELLED" },
+            createdAt: { gte: sixMonthsAgo }
+          },
+          select: { createdAt: true, totalAmount: true }
+        });
+
+    // 3. Execute all 5 major sections concurrently with Promise.all
     const [
-      currMembers, prevMembers,
-      currSchools, prevSchools,
-      currPrograms, prevPrograms,
-      currJourneys, prevJourneys,
-      currBooks, prevBooks,
-      currOrders, prevOrders,
-      currRevResult, prevRevResult
+      [
+        totalMembers,
+        activeConsultations,
+        totalJourneys,
+        totalEpisodes,
+        totalEnquiries,
+        learningPrograms,
+        books,
+        blogs,
+        schools,
+        orders
+      ],
+      [bookRevenueResult, programRevenueResult, expertRevenueResult],
+      [recentOrders, recentSchools, recentBookings, recentPrograms],
+      [
+        currMembers, prevMembers,
+        currSchools, prevSchools,
+        currPrograms, prevPrograms,
+        currJourneys, prevJourneys,
+        currBooks, prevBooks,
+        currOrders, prevOrders,
+        currRevResult, prevRevResult
+      ],
+      [trendUsers, trendOrders]
     ] = await Promise.all([
-      // Members (Include TEEN, PARENT, GUARDIAN, PEER)
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Schools
-      prisma.school.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.school.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Programs
-      prisma.program.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.program.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Journeys
-      prisma.creativeJourney.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.creativeJourney.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Books
-      prisma.book.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.book.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Orders
-      prisma.order.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-      prisma.order.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-      // Revenue
-      prisma.order.aggregate({
-        _sum: { totalAmount: true },
-        where: { orderStatus: { not: "CANCELLED" }, createdAt: { gte: currentStart, lte: currentEnd } }
-      }),
-      prisma.order.aggregate({
-        _sum: { totalAmount: true },
-        where: { orderStatus: { not: "CANCELLED" }, createdAt: { gte: previousStart, lt: currentStart } }
-      })
+      // Group 1: Module Counts (Overall Lifetime Totals)
+      Promise.all([
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] } } }),
+        prisma.expertSessionSchedule.count({ where: { status: "SCHEDULED", programId: null } }),
+        prisma.courseChapter.count(),
+        prisma.courseLesson.count(),
+        prisma.enquiry.count(),
+        prisma.program.count(),
+        prisma.product.count(),
+        prisma.blogPost.count({ where: { isDeleted: false } }),
+        prisma.school.count(),
+        prisma.order.count()
+      ]),
+
+      // Group 2: Financial Metrics & Breakdown
+      Promise.all([
+        prisma.order.aggregate({
+          _sum: { totalAmount: true },
+          where: { orderStatus: { not: "CANCELLED" }, ...(dateFilter ? { createdAt: dateFilter } : {}) }
+        }),
+        prisma.programEnrollment.aggregate({
+          _sum: { pricePaid: true },
+          where: dateFilter ? { createdAt: dateFilter } : {}
+        }),
+        prisma.expertSessionSchedule.aggregate({
+          _sum: { amount: true },
+          where: { status: { not: "CANCELLED" }, programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) }
+        })
+      ]),
+
+      // Group 3: Recent Activity Collections
+      Promise.all([
+        prisma.order.findMany({
+          take: 5,
+          orderBy: { createdAt: "desc" },
+          where: dateFilter ? { createdAt: dateFilter } : {},
+          include: {
+            user: {
+              select: {
+                username: true,
+                profile: {
+                  select: { displayName: true }
+                }
+              }
+            }
+          }
+        }),
+        prisma.school.findMany({
+          take: 5,
+          orderBy: { mouSignedDate: "desc" },
+          where: dateFilter ? { createdAt: dateFilter } : {}
+        }),
+        prisma.expertSessionSchedule.findMany({
+          take: 5,
+          where: { programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) },
+          orderBy: { createdAt: "desc" },
+          include: {
+            user: {
+              select: { profile: { select: { displayName: true } }, username: true }
+            },
+            expert: {
+              select: { profile: { select: { displayName: true } }, username: true }
+            }
+          }
+        }),
+        prisma.program.findMany({
+          take: 5,
+          orderBy: { createdAt: "desc" },
+          where: dateFilter ? { createdAt: dateFilter } : {},
+          include: {
+            enrollments: {
+              select: {
+                pricePaid: true
+              }
+            }
+          }
+        })
+      ]),
+
+      // Group 4: Dynamic Growth Percentages
+      Promise.all([
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.school.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.school.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.program.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.program.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.courseChapter.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.courseChapter.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.product.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.product.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.order.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.order.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.order.aggregate({
+          _sum: { totalAmount: true },
+          where: { orderStatus: { not: "CANCELLED" }, createdAt: { gte: currentStart, lte: currentEnd } }
+        }),
+        prisma.order.aggregate({
+          _sum: { totalAmount: true },
+          where: { orderStatus: { not: "CANCELLED" }, createdAt: { gte: previousStart, lt: currentStart } }
+        })
+      ]),
+
+      // Group 5: Trends Data
+      Promise.all([trendUsersPromise, trendOrdersPromise])
     ]);
+
+    const bookRevenue = bookRevenueResult._sum.totalAmount || 0;
+    const programRevenue = programRevenueResult._sum.pricePaid || 0;
+    const expertRevenue = expertRevenueResult._sum.amount || 0;
+    const totalRevenue = bookRevenue + programRevenue + expertRevenue;
 
     const memberGrowth = calculateGrowth(currMembers, prevMembers);
     const schoolGrowth = calculateGrowth(currSchools, prevSchools);
@@ -190,29 +244,14 @@ export class AdminService {
     const prevRev = prevRevResult._sum.totalAmount || 0;
     const revenueGrowth = calculateGrowth(currRev, prevRev);
 
-    // 5. Dynamic Grouping Trends based on range
+    // 4. Dynamic Grouping Trends based on range
     const trends = [];
     const monthsNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
     if (startDate && endDate) {
       const durationDays = Math.ceil((endDate.getTime() - startDate.getTime()) / (1000 * 60 * 60 * 24));
-
-      const [usersInRange, ordersInRange] = await Promise.all([
-        prisma.user.findMany({
-          where: {
-            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
-            createdAt: { gte: startDate, lte: endDate }
-          },
-          select: { createdAt: true }
-        }),
-        prisma.order.findMany({
-          where: {
-            orderStatus: { not: "CANCELLED" },
-            createdAt: { gte: startDate, lte: endDate }
-          },
-          select: { createdAt: true, totalAmount: true }
-        })
-      ]);
+      const usersInRange = trendUsers;
+      const ordersInRange = trendOrders;
 
       if (durationDays <= 31) {
         // Group by Day
@@ -298,27 +337,8 @@ export class AdminService {
       }
     } else {
       // Default: Last 6 Months Grouping Trends (include all community roles in members)
-      const sixMonthsAgo = new Date();
-      sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 5);
-      sixMonthsAgo.setDate(1);
-      sixMonthsAgo.setHours(0, 0, 0, 0);
-
-      const [usersIn6Months, ordersIn6Months] = await Promise.all([
-        prisma.user.findMany({
-          where: {
-            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
-            createdAt: { gte: sixMonthsAgo }
-          },
-          select: { createdAt: true }
-        }),
-        prisma.order.findMany({
-          where: {
-            orderStatus: { not: "CANCELLED" },
-            createdAt: { gte: sixMonthsAgo }
-          },
-          select: { createdAt: true, totalAmount: true }
-        })
-      ]);
+      const usersIn6Months = trendUsers;
+      const ordersIn6Months = trendOrders;
 
       for (let i = 5; i >= 0; i--) {
         const d = new Date();
@@ -360,7 +380,7 @@ export class AdminService {
       };
     });
 
-    return {
+    const result = {
       totalMembers,
       activeConsultations,
       totalJourneys,
@@ -388,6 +408,13 @@ export class AdminService {
       bookGrowth,
       orderGrowth
     };
+
+    if (statsCache.size > 100) {
+      statsCache.clear();
+    }
+    statsCache.set(cacheKey, { data: result, expiresAt: Date.now() + 30000 });
+
+    return result;
   }
 
   static async getMentors() {
@@ -456,7 +483,17 @@ export class AdminService {
         where: whereClause,
         skip,
         take: limit,
-        include: { profile: true, peerApplication: true },
+        include: {
+          profile: true,
+          peerApplication: true,
+          learners: {
+            select: {
+              id: true,
+              name: true,
+              age: true
+            }
+          }
+        },
         orderBy: { createdAt: "desc" }
       }),
       prisma.user.count({ where: whereClause }),
@@ -518,7 +555,7 @@ export class AdminService {
           include: {
             items: {
               include: {
-                book: true
+                product: true
               }
             }
           },
@@ -530,23 +567,19 @@ export class AdminService {
     if (!user) throw new Error('User not found');
 
     // Run independent database queries in parallel
-    const [userProgress, journeys, enquiries, parentLink, demoSessions] = await Promise.all([
-      prisma.creativeNodeProgress.findMany({
-        where: { userId, status: "COMPLETED" },
+    const [learners, chapters, enquiries, parentLink, demoSessions] = await Promise.all([
+      prisma.learnerProfile.findMany({
+        where: { parentId: userId },
         include: {
-          episode: {
-            include: {
-              journey: true
-            }
-          }
-        }
+          lessonProgress: { include: { lesson: true } },
+          badgeAwards: { include: { badge: true } }
+        },
+        orderBy: { createdAt: 'asc' }
       }),
-      prisma.creativeJourney.findMany({
-        where: { isActive: true },
+      prisma.courseChapter.findMany({
+        orderBy: { sortOrder: 'asc' },
         include: {
-          episodes: {
-            where: { isActive: true }
-          }
+          lessons: { orderBy: { sortOrder: 'asc' } }
         }
       }),
       prisma.enquiry.findMany({
@@ -585,23 +618,28 @@ export class AdminService {
       })
     ]);
 
-    // Calculate learning journey progress
-    const journeysWithProgress = journeys.map(journey => {
-      const journeyEpisodeIds = new Set(journey.episodes.map(e => e.id));
-      const completedCount = userProgress.filter(
-        up => journeyEpisodeIds.has(up.episodeId)
-      ).length;
-      const totalEpisodes = journey.episodes.length;
-      const progressPercentage = totalEpisodes > 0
-        ? Math.min(100, Math.round((completedCount / (totalEpisodes * 5)) * 100))
+    // Calculate HerNext chapter progress across user's learner profile(s)
+    const primaryLearner = learners[0] || null;
+    const completedLessonSet = new Set<string>(primaryLearner?.completedLessons || []);
+    if (primaryLearner) {
+      for (const lp of primaryLearner.lessonProgress) {
+        if (lp.completedAt) completedLessonSet.add(lp.lessonId);
+      }
+    }
+
+    const journeysWithProgress = chapters.map(ch => {
+      const totalLessons = ch.lessons.length;
+      const completedCount = ch.lessons.filter(l => completedLessonSet.has(l.id)).length;
+      const progressPercentage = totalLessons > 0
+        ? Math.min(100, Math.round((completedCount / totalLessons) * 100))
         : 0;
 
       return {
-        id: journey.id,
-        title: journey.title,
-        description: journey.description,
+        id: ch.id,
+        title: ch.worldName,
+        description: ch.theme,
         thumbnailUrl: null,
-        totalEpisodes,
+        totalEpisodes: totalLessons,
         completedEpisodesCount: completedCount,
         progressPercentage
       };
@@ -698,13 +736,18 @@ export class AdminService {
       orders: user.orders,
       journeys: journeysWithProgress,
       enquiries,
-      linkedUser: linkedUser ? {
-        id: linkedUser.id,
-        phone: linkedUser.phone,
-        email: linkedUser.email,
-        role: linkedUser.role,
-        displayName: linkedUser.profile?.displayName || 'Linked User'
-      } : null,
+      learners: learners.map(l => ({
+        id: l.id,
+        name: l.name,
+        age: l.age,
+        periodStatus: l.periodStatus,
+        flowersCount: l.flowersCount,
+        petalsCount: l.petalsCount,
+        streakDays: l.streakDays,
+        worries: l.worries,
+        createdAt: l.createdAt
+      })),
+      linkedUser: null, // Family link feature discontinued; daughters are managed as LearnerProfiles
       linkedEnrollments,
       demoSessions
     };
@@ -719,13 +762,251 @@ export class AdminService {
     });
   }
 
-  static async deleteUser(userId: string) {
-    const user = await prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new Error("User not found");
-    return prisma.user.update({
+  static async cascadeDeleteUserData(userId: string, phone?: string | null, deleteUserRecord: boolean = true) {
+    const safeDelete = async (name: string, fn: () => Promise<any>) => {
+      try {
+        await fn();
+      } catch (err: any) {
+        logger.warn({ userId, name, err: err.message }, "[ADMIN DELETE] Cascade delete step warning");
+      }
+    };
+
+    // 1. Learner-related children
+    const learners = await prisma.learnerProfile.findMany({ where: { parentId: userId }, select: { id: true } });
+    const learnerIds = learners.map(l => l.id);
+    if (learnerIds.length > 0) {
+      await safeDelete("learnerLessonProgress", () => prisma.learnerLessonProgress.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerActivityResult", () => prisma.learnerActivityResult.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerCheckinAttempt", () => prisma.learnerCheckinAttempt.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerBadgeAward", () => prisma.learnerBadgeAward.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerPetalLedger", () => prisma.learnerPetalLedger.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerJournalEntry", () => prisma.learnerJournalEntry.deleteMany({ where: { learnerId: { in: learnerIds } } }));
+      await safeDelete("learnerProfile", () => prisma.learnerProfile.deleteMany({ where: { id: { in: learnerIds } } }));
+    }
+
+    // 2. Orders & OrderItems
+    const orders = await prisma.order.findMany({ where: { userId }, select: { id: true } });
+    const orderIds = orders.map(o => o.id);
+    if (orderIds.length > 0) {
+      await safeDelete("orderItem", () => prisma.orderItem.deleteMany({ where: { orderId: { in: orderIds } } }));
+      await safeDelete("order", () => prisma.order.deleteMany({ where: { id: { in: orderIds } } }));
+    }
+
+    // 3. Chat sessions & messages
+    const chatSessions = await prisma.chatSession.findMany({ where: { userId }, select: { id: true } });
+    const chatSessionIds = chatSessions.map(c => c.id);
+    if (chatSessionIds.length > 0) {
+      await safeDelete("chatMessage", () => prisma.chatMessage.deleteMany({ where: { sessionId: { in: chatSessionIds } } }));
+      await safeDelete("chatSession", () => prisma.chatSession.deleteMany({ where: { id: { in: chatSessionIds } } }));
+    }
+
+    // 4. Expert sessions & messages
+    const expertSessions = await prisma.expertChatSession.findMany({ where: { OR: [{ userId }, { expertId: userId }] }, select: { id: true } });
+    const expertSessionIds = expertSessions.map(e => e.id);
+    if (expertSessionIds.length > 0) {
+      await safeDelete("expertChatMessage", () => prisma.expertChatMessage.deleteMany({ where: { sessionId: { in: expertSessionIds } } }));
+      await safeDelete("expertChatSession", () => prisma.expertChatSession.deleteMany({ where: { id: { in: expertSessionIds } } }));
+    }
+
+    // 5. PeerLine sessions & messages
+    const peerSessions = await prisma.peerLineSession.findMany({ where: { OR: [{ menteeId: userId }, { mentorId: userId }] }, select: { id: true } });
+    const peerSessionIds = peerSessions.map(p => p.id);
+    if (peerSessionIds.length > 0) {
+      await safeDelete("peerLineMessage", () => prisma.peerLineMessage.deleteMany({ where: { sessionId: { in: peerSessionIds } } }));
+      await safeDelete("peerLineSession", () => prisma.peerLineSession.deleteMany({ where: { id: { in: peerSessionIds } } }));
+    }
+
+    // 6. Community & Gamification
+    await safeDelete("cycleLog", () => prisma.cycleLog.deleteMany({ where: { userId } }));
+    await safeDelete("cycleRecord", () => prisma.cycleRecord.deleteMany({ where: { userId } }));
+    await safeDelete("cycleProfile", () => prisma.cycleProfile.deleteMany({ where: { userId } }));
+    await safeDelete("userDailyQuest", () => prisma.userDailyQuest.deleteMany({ where: { userId } }));
+    await safeDelete("userBadgeProgress", () => prisma.userBadgeProgress.deleteMany({ where: { userId } }));
+    await safeDelete("userBadge", () => prisma.userBadge.deleteMany({ where: { userId } }));
+    await safeDelete("userWeeklyChallenge", () => prisma.userWeeklyChallenge.deleteMany({ where: { userId } }));
+    await safeDelete("userInventory", () => prisma.userInventory.deleteMany({ where: { userId } }));
+    await safeDelete("coinLedger", () => prisma.coinLedger.deleteMany({ where: { userId } }));
+    await safeDelete("pointsLedger", () => prisma.pointsLedger.deleteMany({ where: { userId } }));
+    await safeDelete("userLevel", () => prisma.userLevel.deleteMany({ where: { userId } }));
+    await safeDelete("userStreak", () => prisma.userStreak.deleteMany({ where: { userId } }));
+    await safeDelete("userMindfulActivity", () => prisma.userMindfulActivity.deleteMany({ where: { userId } }));
+    await safeDelete("communityActivityLog", () => prisma.communityActivityLog.deleteMany({ where: { userId } }));
+    await safeDelete("communityBookmark", () => prisma.communityBookmark.deleteMany({ where: { userId } }));
+    await safeDelete("postReaction", () => prisma.postReaction.deleteMany({ where: { userId } }));
+    await safeDelete("communityReply", () => prisma.communityReply.deleteMany({ where: { authorId: userId } }));
+    await safeDelete("communityPost", () => prisma.communityPost.deleteMany({ where: { authorId: userId } }));
+    await safeDelete("moderationAppeal", () => prisma.moderationAppeal.deleteMany({ where: { authorId: userId } }));
+    await safeDelete("moderationLog", () => prisma.moderationLog.deleteMany({ where: { moderatorId: userId } }));
+
+    // 7. Enrollments, Schedules & Subscriptions
+    await safeDelete("subscription", () => prisma.subscription.deleteMany({ where: { userId } }));
+    await safeDelete("expertSessionSchedule", () => prisma.expertSessionSchedule.deleteMany({ where: { OR: [{ userId }, { expertId: userId }] } }));
+    await safeDelete("courseEnrollment", () => prisma.courseEnrollment.deleteMany({ where: { userId } }));
+    await safeDelete("programEnrollment", () => prisma.programEnrollment.deleteMany({ where: { userId } }));
+    await safeDelete("demoSession", () => prisma.demoSession.deleteMany({ where: { userId } }));
+    await safeDelete("escalationEvent", () => prisma.escalationEvent.deleteMany({ where: { userId } }));
+    await safeDelete("expertCalendarSettings", () => prisma.expertCalendarSettings.deleteMany({ where: { userId } }));
+
+    // 8. Profiles, links & user settings
+    await safeDelete("profile", () => prisma.profile.deleteMany({ where: { userId } }));
+    await safeDelete("peerApplication", () => prisma.peerApplication.deleteMany({ where: { userId } }));
+    await safeDelete("friendProfile", () => prisma.friendProfile.deleteMany({ where: { userId } }));
+    await safeDelete("journalEntry", () => prisma.journalEntry.deleteMany({ where: { userId } }));
+    await safeDelete("journalStreak", () => prisma.journalStreak.deleteMany({ where: { userId } }));
+    await safeDelete("notificationHistory", () => prisma.notificationHistory.deleteMany({ where: { userId } }));
+    await safeDelete("notificationPreferences", () => prisma.notificationPreferences.deleteMany({ where: { userId } }));
+    await safeDelete("userAvatar", () => prisma.userAvatar.deleteMany({ where: { userId } }));
+    await safeDelete("userSosPreference", () => prisma.userSosPreference.deleteMany({ where: { userId } }));
+    await safeDelete("trustedContact", () => prisma.trustedContact.deleteMany({ where: { userId } }));
+    await safeDelete("consentRequest", () => prisma.consentRequest.deleteMany({ where: { userId } }));
+    await safeDelete("parentLink", () => prisma.parentLink.deleteMany({ where: { OR: [{ parentId: userId }, { teenId: userId }, { senderId: userId }] } }));
+    await safeDelete("articleBookmark", () => prisma.articleBookmark.deleteMany({ where: { userId } }));
+    await safeDelete("personalizationProfile", () => prisma.personalizationProfile.deleteMany({ where: { userId } }));
+    await safeDelete("sosIncident", () => prisma.sosIncident.deleteMany({ where: { userId } }));
+
+    // 9. Delete or reset the User record
+    if (deleteUserRecord) {
+      await prisma.user.delete({ where: { id: userId } });
+    } else {
+      await prisma.user.update({
+        where: { id: userId },
+        data: {
+          accountStatus: "PENDING_SETUP",
+          onboardingStep: 0,
+          onboardingCompletedAt: null,
+          parentPin: null,
+          parentConsent: false,
+        }
+      });
+    }
+
+    // 10. Clean up Redis OTP keys if phone is known
+    const phoneToClean = phone;
+    if (phoneToClean) {
+      try {
+        await redis.del(`otp:${phoneToClean}`);
+        const rawDigits = phoneToClean.replace(/\D/g, "");
+        await redis.del(`otp:${rawDigits}`);
+        if (phoneToClean.startsWith("+91")) {
+          await redis.del(`otp:${phoneToClean.slice(3)}`);
+        }
+      } catch (err: any) {
+        logger.warn({ phone: phoneToClean, err: err?.message }, "[ADMIN DELETE] Redis clean warning");
+      }
+    }
+  }
+
+  static async resetUserData(userId: string) {
+    const user = await prisma.user.findUnique({
       where: { id: userId },
-      data: { accountStatus: 'DELETED' }
+      select: { id: true, phone: true }
     });
+    if (!user) throw new AppError("User not found", 404);
+
+    await AdminService.cascadeDeleteUserData(userId, user.phone, false);
+    return {
+      success: true,
+      message: "User data reset successfully. All profiles, progress, and orders cleared.",
+      testOtp: "0000"
+    };
+  }
+
+  static async deleteUser(userId: string, soft: boolean = false) {
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, phone: true }
+    });
+    if (!user) throw new AppError("User not found", 404);
+
+    if (soft) {
+      return prisma.user.update({
+        where: { id: userId },
+        data: { accountStatus: "DELETED" }
+      });
+    }
+
+    await AdminService.cascadeDeleteUserData(userId, user.phone);
+    return { success: true, message: "User deleted permanently and all associated data cleared." };
+  }
+
+  static async createTestUser(data: { phone: string; role?: string; overwriteIfExists?: boolean }) {
+    const { phone, role = "PARENT", overwriteIfExists = true } = data;
+    if (!phone) {
+      throw new AppError("Phone number is required", 400);
+    }
+
+    const finalPhone = normalizePhone(phone);
+    const pattern = /^\+(91\d{10}|1\d{10}|44\d{10,11}|65\d{8}|971\d{9}|61\d{9})$/;
+    if (!pattern.test(finalPhone)) {
+      throw new AppError("Invalid phone number pattern. Must be a valid 10-digit number.", 400);
+    }
+
+    const existing = await prisma.user.findUnique({
+      where: { phone: finalPhone },
+      select: { id: true, phone: true }
+    });
+
+    if (existing) {
+      if (!overwriteIfExists) {
+        throw new AppError(`User with phone ${finalPhone} already exists. Enable overwrite to reset.`, 409);
+      }
+      // Wipe all existing data completely
+      await AdminService.cascadeDeleteUserData(existing.id, existing.phone);
+    }
+
+    // Create fresh user with completely empty / initial state (no profile, no learners, no enrollments)
+    const user = await prisma.user.create({
+      data: {
+        phone: finalPhone,
+        isTestNumber: true,
+        role: (role as any) || "PARENT",
+        accountStatus: "PENDING_SETUP",
+        onboardingStep: 0,
+        onboardingCompletedAt: null,
+        parentPin: null,
+        parentConsent: false,
+      },
+      include: {
+        profile: true,
+        learners: true,
+        courseEnrollments: true,
+      }
+    });
+
+    // Clean Redis cache
+    try {
+      await redis.del(`otp:${finalPhone}`);
+      const rawDigits = finalPhone.replace(/\D/g, "");
+      await redis.del(`otp:${rawDigits}`);
+      if (finalPhone.startsWith("+91")) {
+        await redis.del(`otp:${finalPhone.slice(3)}`);
+      }
+    } catch (err) {
+      logger.warn({ err }, "Redis clean warning for test user");
+    }
+
+    return {
+      success: true,
+      message: "Fresh test user created successfully with no data.",
+      user,
+      testOtp: "0000"
+    };
+  }
+
+  static async getNextTestPhone() {
+    // Generate natural-looking 10-digit Indian numbers without continuous zeros (e.g. 9876543201..9876543299)
+    for (let i = 1; i <= 9999; i++) {
+      const candidateDigits = String(9876543200 + i);
+      const candidateFull = `+91${candidateDigits}`;
+      const exists = await prisma.user.findUnique({
+        where: { phone: candidateFull },
+        select: { id: true }
+      });
+      if (!exists) {
+        return { suggestedPhone: candidateDigits, fullPhone: candidateFull };
+      }
+    }
+    return { suggestedPhone: "9876543299", fullPhone: "+919876543299" };
   }
 
   static async approvePeerApplication(userId: string) {
@@ -834,9 +1115,9 @@ export class AdminService {
       }
     });
 
-    // 2. Downgrade role to PARENT or TEEN if they were PEER
+    // 2. Downgrade role to PARENT if they were PEER
     if (user.role === 'PEER') {
-      const targetRole = (user.contentTier === 'ADULT' || !user.ageAtSignup) ? 'PARENT' : 'TEEN';
+      const targetRole = 'PARENT';
       await prisma.user.update({
         where: { id: userId },
         data: { role: targetRole }
@@ -873,9 +1154,9 @@ export class AdminService {
       });
     }
 
-    // 2. Downgrade role to PARENT or TEEN
+    // 2. Downgrade role to PARENT
     if (user.role === 'PEER' || user.role === 'ADMIN' || user.role === 'EXPERT') { // ensure we just drop PEER role
-      const targetRole = (user.contentTier === 'ADULT' || !user.ageAtSignup) ? 'PARENT' : 'TEEN';
+      const targetRole = 'PARENT';
       await prisma.user.update({
         where: { id: userId },
         data: { role: targetRole }
@@ -890,64 +1171,7 @@ export class AdminService {
       });
     }
 
-    return { success: true, message: 'Peer status completely revoked (Application pending, Certification pending, Role TEEN).' };
-  }
-
-  static async getJourneys() {
-    const journeys = await prisma.creativeJourney.findMany({
-      include: {
-        _count: {
-          select: { episodes: true }
-        },
-        episodes: true
-      },
-      orderBy: { createdAt: "asc" }
-    });
-
-    return journeys.map(journey => ({
-      ...journey,
-      freeEpisodesCount: journey.episodes.length,
-      premiumEpisodesCount: 0,
-    }));
-  }
-
-  static async getJourneyById(id: string) {
-    return prisma.creativeJourney.findFirst({
-      where: { id },
-      include: { episodes: { orderBy: { order: "asc" } } }
-    });
-  }
-
-  static async createJourney(data: any) {
-    return prisma.creativeJourney.create({ data });
-  }
-
-  static async updateJourney(id: string, data: any) {
-    return prisma.creativeJourney.update({
-      where: { id },
-      data
-    });
-  }
-
-  static async deleteJourney(id: string) {
-    return prisma.creativeJourney.delete({ where: { id } });
-  }
-
-  static async createEpisode(journeyId: string, data: any) {
-    return prisma.creativeEpisode.create({
-      data: { ...data, journeyId }
-    });
-  }
-
-  static async updateEpisode(id: string, data: any) {
-    return prisma.creativeEpisode.update({
-      where: { id },
-      data
-    });
-  }
-
-  static async deleteEpisode(id: string) {
-    return prisma.creativeEpisode.delete({ where: { id } });
+    return { success: true, message: 'Peer status completely revoked (Application pending, Certification pending, Role PARENT).' };
   }
 
   // Order Management
@@ -963,130 +1187,12 @@ export class AdminService {
       paymentStatus?: string;
       isActive?: boolean;
       country?: string;
-      isWebinar?: boolean;
+      fulfillmentType?: string;
     }
   ) {
     const skip = (page - 1) * limit;
 
-    if (filters?.isWebinar === true) {
-      const andConditions: any[] = [];
-
-      if (filters?.search) {
-        andConditions.push({
-          OR: [
-            { id: { contains: filters.search, mode: 'insensitive' } },
-            { guestName: { contains: filters.search, mode: 'insensitive' } },
-            { guestEmail: { contains: filters.search, mode: 'insensitive' } },
-            { guestPhone: { contains: filters.search, mode: 'insensitive' } },
-            { user: { username: { contains: filters.search, mode: 'insensitive' } } },
-            { user: { phone: { contains: filters.search, mode: 'insensitive' } } }
-          ]
-        });
-      }
-
-      if (filters?.paymentStatus && filters.paymentStatus !== 'ALL') {
-        andConditions.push({ paymentStatus: filters.paymentStatus });
-      }
-
-      const where = andConditions.length > 0 ? { AND: andConditions } : {};
-
-      const [registrations, total, allMatching] = await Promise.all([
-        prisma.webinarRegistration.findMany({
-          where,
-          skip,
-          take: limit,
-          include: {
-            webinar: true,
-            user: {
-              select: { phone: true, username: true }
-            }
-          },
-          orderBy: { createdAt: "desc" }
-        }),
-        prisma.webinarRegistration.count({ where }),
-        prisma.webinarRegistration.findMany({
-          where,
-          select: {
-            amount: true,
-            paymentStatus: true,
-            paymentMethod: true
-          }
-        })
-      ]);
-
-      let totalRevenue = 0;
-      let activePasses = 0;
-      let pendingPayments = 0;
-
-      for (const r of allMatching) {
-        const amt = Number(r.amount) || 0;
-        if (r.paymentStatus === 'COMPLETED') {
-          totalRevenue += amt;
-          activePasses++;
-        } else if (r.paymentStatus === 'PENDING') {
-          pendingPayments++;
-        }
-      }
-
-      const mappedOrders = registrations.map((r) => ({
-        id: r.id,
-        guestName: r.guestName,
-        guestEmail: r.guestEmail,
-        guestPhone: r.guestPhone,
-        paymentStatus: r.paymentStatus,
-        paymentMethod: r.paymentMethod,
-        totalAmount: r.amount,
-        createdAt: r.createdAt,
-        updatedAt: r.updatedAt,
-        items: [
-          {
-            bookId: r.webinarId,
-            book: {
-              id: r.webinarId,
-              title: r.webinar.title
-            }
-          }
-        ],
-        user: r.user
-      }));
-
-      return {
-        orders: mappedOrders,
-        pagination: {
-          total,
-          page,
-          limit,
-          pages: Math.ceil(total / limit)
-        },
-        stats: {
-          totalOrders: activePasses,
-          totalRevenue,
-          onlineRevenue: totalRevenue,
-          codRevenue: 0,
-          onlineCount: registrations.filter(r => r.paymentMethod === 'ONLINE').length,
-          codCount: registrations.filter(r => r.paymentMethod === 'COD').length,
-          placedCount: activePasses,
-          processingCount: 0,
-          onHoldCount: pendingPayments,
-          shippedCount: 0,
-          deliveredCount: 0,
-          failedCount: registrations.filter(r => r.paymentStatus === 'FAILED').length,
-          cancelledCount: 0
-        }
-      };
-    }
-
     const andConditions: any[] = [];
-
-    andConditions.push({
-      items: {
-        none: {
-          bookId: {
-            startsWith: 'webinar-'
-          }
-        }
-      }
-    });
 
     if (filters?.isActive !== undefined) {
       andConditions.push({ isActive: filters.isActive });
@@ -1139,6 +1245,14 @@ export class AdminService {
 
     if (filters?.paymentStatus && filters.paymentStatus !== 'ALL') {
       andConditions.push({ paymentStatus: filters.paymentStatus });
+    }
+
+    if (filters?.fulfillmentType && filters.fulfillmentType !== 'ALL') {
+      if (filters.fulfillmentType === 'DIGITAL') {
+        andConditions.push({ hasPhysicalItems: false });
+      } else if (filters.fulfillmentType === 'PHYSICAL') {
+        andConditions.push({ hasPhysicalItems: true });
+      }
     }
 
     if (filters?.status && filters.status !== 'ALL') {
@@ -1241,7 +1355,7 @@ export class AdminService {
         take: limit,
         include: {
           items: {
-            include: { book: true }
+            include: { product: true }
           },
           user: {
             select: { phone: true, username: true }
@@ -1350,50 +1464,13 @@ export class AdminService {
       where: { id },
       include: {
         items: {
-          include: { book: true }
+          include: { product: true }
         },
         user: true
       }
     });
 
-    if (order) return order;
-
-    const registration = await prisma.webinarRegistration.findUnique({
-      where: { id },
-      include: {
-        webinar: true,
-        user: true
-      }
-    });
-
-    if (registration) {
-      return {
-        id: registration.id,
-        guestName: registration.guestName,
-        guestEmail: registration.guestEmail,
-        guestPhone: registration.guestPhone,
-        paymentStatus: registration.paymentStatus,
-        paymentMethod: registration.paymentMethod,
-        razorpayOrderId: registration.razorpayOrderId,
-        razorpayPaymentId: registration.razorpayPaymentId,
-        razorpaySignature: registration.razorpaySignature,
-        totalAmount: registration.amount,
-        createdAt: registration.createdAt,
-        updatedAt: registration.updatedAt,
-        items: [
-          {
-            bookId: registration.webinarId,
-            book: {
-              id: registration.webinarId,
-              title: registration.webinar.title
-            }
-          }
-        ],
-        user: registration.user
-      };
-    }
-
-    return null;
+    return order;
   }
 
   static async updateOrderStatus(id: string, status: any, awbNumber?: string) {
@@ -1460,7 +1537,7 @@ export class AdminService {
   static async verifyManualPayment(orderId: string, transactionId: string) {
     const order = await prisma.order.findUnique({
       where: { id: orderId },
-      include: { items: { include: { book: true } } }
+      include: { items: { include: { product: true } } }
     });
 
     if (!order) throw new AppError("Order not found", 404);
@@ -1549,7 +1626,7 @@ export class AdminService {
 
       if (userId) {
         for (const item of order.items) {
-          const book = item.book as any;
+          const book = item.product as any;
           if (!book) continue;
           const isProg = book.id.endsWith("-private") || book.id.endsWith("-group");
           if (isProg) {
@@ -1558,7 +1635,7 @@ export class AdminService {
               where: { title: { equals: programTitle, mode: "insensitive" } }
             });
             if (program) {
-              const type = (item.book as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
+              const type = (item.product as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
               const existingEnrollment = await prisma.programEnrollment.findUnique({
                 where: {
                   userId_programId: { userId, programId: program.id }
@@ -1589,19 +1666,12 @@ export class AdminService {
   }
 
   // Book Management
-  static async getBooks(isWebinar: boolean = false) {
-    const books = await prisma.book.findMany({
+  static async getBooks() {
+    const books = await prisma.product.findMany({
       where: {
-        AND: [
-          {
-            NOT: [
-              { id: { endsWith: "-private" } },
-              { id: { endsWith: "-group" } }
-            ]
-          },
-          isWebinar
-            ? { id: { startsWith: "webinar-" } }
-            : { NOT: { id: { startsWith: "webinar-" } } }
+        NOT: [
+          { id: { endsWith: "-private" } },
+          { id: { endsWith: "-group" } }
         ]
       },
       orderBy: { createdAt: "desc" }
@@ -1613,7 +1683,7 @@ export class AdminService {
   }
 
   static async getBook(id: string) {
-    const book = await prisma.book.findUnique({
+    const book = await prisma.product.findUnique({
       where: { id },
     });
     if (!book) return null;
@@ -1628,6 +1698,8 @@ export class AdminService {
 
     // Ensure numeric types for pricing and inventory fields
     if (bookData.price !== undefined && bookData.price !== null) bookData.price = Number(bookData.price);
+    if (bookData.mrp !== undefined) bookData.mrp = bookData.mrp === '' || bookData.mrp === null ? null : Number(bookData.mrp);
+    if (bookData.totalPages !== undefined) bookData.totalPages = bookData.totalPages === '' || bookData.totalPages === null ? null : Number(bookData.totalPages);
     if (bookData.priceUS !== undefined) bookData.priceUS = bookData.priceUS === '' || bookData.priceUS === null ? null : Number(bookData.priceUS);
     if (bookData.priceUK !== undefined) bookData.priceUK = bookData.priceUK === '' || bookData.priceUK === null ? null : Number(bookData.priceUK);
     if (bookData.shippingIN !== undefined) bookData.shippingIN = Number(bookData.shippingIN);
@@ -1635,9 +1707,17 @@ export class AdminService {
     if (bookData.shippingUK !== undefined) bookData.shippingUK = Number(bookData.shippingUK);
     if (bookData.codChargeIN !== undefined) bookData.codChargeIN = Number(bookData.codChargeIN);
     if (bookData.stock !== undefined) bookData.stock = Number(bookData.stock);
+    if (bookData.slug !== undefined && bookData.slug !== null) {
+      const cleanSlug = typeof bookData.slug === 'string' ? bookData.slug.toLowerCase().trim().replace(/[^a-z0-9-]+/g, '') : '';
+      bookData.slug = cleanSlug || (bookData.title ? bookData.title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : null);
+    } else if (bookData.title) {
+      bookData.slug = bookData.title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    }
 
     const allowedFields = [
-      'title', 'description', 'price', 'imageUrl', 'stock', 'isActive',
+      'slug', 'title', 'subtitle', 'description', 'type', 'format', 'author',
+      'ageRange', 'totalPages', 'price', 'mrp', 'imageUrl', 'stock', 'isActive',
+      'courseId', 'landingPageUrl', 'highlights', 'bundleItems',
       'priceUS', 'priceUK', 'shippingIN', 'shippingUS', 'shippingUK', 'codChargeIN'
     ];
     const sanitizedData: any = {};
@@ -1648,7 +1728,7 @@ export class AdminService {
       }
     }
 
-    const book = await prisma.book.create({
+    const book = await prisma.product.create({
       data: sanitizedData
     });
 
@@ -1690,6 +1770,8 @@ export class AdminService {
 
     // Ensure numeric types for pricing and inventory fields
     if (bookData.price !== undefined && bookData.price !== null) bookData.price = Number(bookData.price);
+    if (bookData.mrp !== undefined) bookData.mrp = bookData.mrp === '' || bookData.mrp === null ? null : Number(bookData.mrp);
+    if (bookData.totalPages !== undefined) bookData.totalPages = bookData.totalPages === '' || bookData.totalPages === null ? null : Number(bookData.totalPages);
     if (bookData.priceUS !== undefined) bookData.priceUS = bookData.priceUS === '' || bookData.priceUS === null ? null : Number(bookData.priceUS);
     if (bookData.priceUK !== undefined) bookData.priceUK = bookData.priceUK === '' || bookData.priceUK === null ? null : Number(bookData.priceUK);
     if (bookData.shippingIN !== undefined) bookData.shippingIN = Number(bookData.shippingIN);
@@ -1697,9 +1779,17 @@ export class AdminService {
     if (bookData.shippingUK !== undefined) bookData.shippingUK = Number(bookData.shippingUK);
     if (bookData.codChargeIN !== undefined) bookData.codChargeIN = Number(bookData.codChargeIN);
     if (bookData.stock !== undefined) bookData.stock = Number(bookData.stock);
+    if (bookData.slug !== undefined && bookData.slug !== null) {
+      const cleanSlug = typeof bookData.slug === 'string' ? bookData.slug.toLowerCase().trim().replace(/[^a-z0-9-]+/g, '') : '';
+      bookData.slug = cleanSlug || (bookData.title ? bookData.title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '') : null);
+    } else if (bookData.title) {
+      bookData.slug = bookData.title.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    }
 
     const allowedFields = [
-      'title', 'description', 'price', 'imageUrl', 'stock', 'isActive',
+      'slug', 'title', 'subtitle', 'description', 'type', 'format', 'author',
+      'ageRange', 'totalPages', 'price', 'mrp', 'imageUrl', 'stock', 'isActive',
+      'courseId', 'landingPageUrl', 'highlights', 'bundleItems',
       'priceUS', 'priceUK', 'shippingIN', 'shippingUS', 'shippingUK', 'codChargeIN'
     ];
     const sanitizedData: any = {};
@@ -1709,7 +1799,7 @@ export class AdminService {
       }
     }
 
-    const book = await prisma.book.update({
+    const book = await prisma.product.update({
       where: { id },
       data: sanitizedData
     });
@@ -1754,83 +1844,7 @@ export class AdminService {
 
   static async deleteBook(id: string) {
     invalidateShopCache();
-    return prisma.book.delete({ where: { id } });
-  }
-
-  static async getWebinars() {
-    return await prisma.webinar.findMany({
-      orderBy: { createdAt: "desc" }
-    });
-  }
-
-  static async createWebinar(data: any) {
-    if (!data.slug) {
-      data.slug = data.title
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/(^-|-$)/g, "");
-      if (!data.slug) {
-        data.slug = crypto.randomUUID();
-      }
-    }
-
-    const existing = await prisma.webinar.findUnique({ where: { slug: data.slug } });
-    if (existing) {
-      data.slug = `${data.slug}-${Math.floor(Math.random() * 1000)}`;
-    }
-
-    if (data.date) {
-      data.date = new Date(data.date);
-    }
-    if (data.price !== undefined) {
-      data.price = Number(data.price);
-    }
-
-    return await prisma.webinar.create({
-      data
-    });
-  }
-
-  static async updateWebinar(idOrSlug: string, data: any) {
-    const webinar = await prisma.webinar.findFirst({
-      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-    });
-    if (!webinar) throw new Error("Webinar not found");
-
-    if (data.date) {
-      data.date = new Date(data.date);
-    }
-    if (data.price !== undefined) {
-      data.price = Number(data.price);
-    }
-    if (data.slug) {
-      const existing = await prisma.webinar.findUnique({ where: { slug: data.slug } });
-      if (existing && existing.id !== webinar.id) {
-        throw new Error("Webinar slug already in use");
-      }
-    }
-
-    return await prisma.webinar.update({
-      where: { id: webinar.id },
-      data
-    });
-  }
-
-  static async getWebinar(idOrSlug: string) {
-    return await prisma.webinar.findFirst({
-      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-    });
-  }
-
-  static async deleteWebinar(idOrSlug: string) {
-    const webinar = await prisma.webinar.findFirst({
-      where: { OR: [{ id: idOrSlug }, { slug: idOrSlug }] }
-    });
-    if (!webinar) throw new Error("Webinar not found");
-
-    return await prisma.webinar.delete({
-      where: { id: webinar.id }
-    });
+    return prisma.product.delete({ where: { id } });
   }
 
   // Circle Management
@@ -1884,9 +1898,40 @@ export class AdminService {
     });
   }
 
+  static async getNewsletterSubscribers() {
+    return prisma.newsletterSubscription.findMany({
+      select: {
+        id: true,
+        name: true,
+        email: true,
+        role: true,
+        createdAt: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+  }
+
+  static async deleteNewsletterSubscriber(id: string) {
+    return prisma.newsletterSubscription.delete({ where: { id } });
+  }
+
   static async getEnquiryById(id: string) {
     return prisma.enquiry.findUnique({
       where: { id }
+    });
+  }
+
+  static async updateEnquiry(id: string, data: { status?: string; followUpAt?: string | null }) {
+    return prisma.enquiry.update({
+      where: { id },
+      data: {
+        status: data.status,
+        followUpAt: data.followUpAt === undefined
+          ? undefined
+          : data.followUpAt === null
+            ? null
+            : new Date(data.followUpAt),
+      },
     });
   }
 

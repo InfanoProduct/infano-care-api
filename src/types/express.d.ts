@@ -7,6 +7,7 @@ declare global {
         id: string;
       };
       userId?: string;
+      authSessionId?: string;
       userRole?: UserRole | string;
     }
   }

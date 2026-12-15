@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { OnboardingController } from "./onboarding.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
+import { rateLimit } from "express-rate-limit";
 
 const router = Router();
 
@@ -117,5 +118,22 @@ router.post("/journey-name",    OnboardingController.saveJourneyName);
  *         description: Onboarding complete
  */
 router.post("/complete",        OnboardingController.completeOnboarding);
+
+// Parent & Daughter Onboarding Routes
+router.get("/status",            OnboardingController.getOnboardingStatus);
+router.post("/parent-consent",   OnboardingController.saveParentConsent);
+router.post("/daughter-profile", OnboardingController.saveDaughterProfile);
+router.post("/parent-space",     OnboardingController.saveParentSpace);
+router.get("/parent-access",    OnboardingController.getParentAccess);
+router.delete("/parent-access", OnboardingController.leaveParentSpace);
+router.post("/verify-pin", rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 10,
+  keyGenerator: (req) => req.userId!,
+  skipSuccessfulRequests: true,
+}), OnboardingController.verifyParentPin);
+router.post("/reset-pin/request",  OnboardingController.requestPinReset);
+router.post("/reset-pin/confirm",  OnboardingController.confirmPinReset);
+router.get("/learners",          OnboardingController.getLearners);
 
 export default router;

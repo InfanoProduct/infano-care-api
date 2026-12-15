@@ -13,6 +13,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   try {
     const payload: any = jwt.verify(token, JWT_ACCESS_SECRET);
     (req as any).userId        = payload.sub;
+    req.authSessionId = typeof payload.sid === "string" ? payload.sid : undefined;
     (req as any).contentTier  = payload.contentTier;
     (req as any).accountStatus = payload.accountStatus;
     next();

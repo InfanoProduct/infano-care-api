@@ -38,6 +38,17 @@ model User {
   peerOnboarding            Boolean                  @default(false)
   email                     String?                  @unique
   schoolId                  String?
+  parentPin                 String?
+  parentConsent             Boolean                  @default(false)
+  learningStyle             String?                  @default("side_by_side")
+  whatsappWeeklySummary     Boolean                  @default(true)
+  whatsappLessonNudge       Boolean                  @default(true)
+  whatsappNudgeTime         String?                  @default("6:30 PM")
+  pinAskMode                String                   @default("always")
+  notifyOrderUpdates        Boolean                  @default(true)
+  improveCourseOptIn        Boolean                  @default(true)
+  communityWaitlist         Boolean                  @default(false)
+  learners                  LearnerProfile[]         @relation("ParentLearners")
   tempPasswordExpiresAt     DateTime?
   articleBookmarks          ArticleBookmark[]
   chatSessions              ChatSession[]
@@ -46,8 +57,7 @@ model User {
   posts                     CommunityPost[]          @relation("UserPosts")
   replies                   CommunityReply[]         @relation("UserReplies")
   consentRequests           ConsentRequest[]
-  CreativeAskGigiEntry      CreativeAskGigiEntry[]
-  CreativeNodeProgress      CreativeNodeProgress[]
+  courseEnrollments         CourseEnrollment[]
   cycleLogs                 CycleLog[]
   cycleProfile              CycleProfile?
   cycleRecords              CycleRecord[]
@@ -62,9 +72,6 @@ model User {
   friendProfile             FriendProfile?
   journalEntries            JournalEntry[]
   journalStreak             JournalStreak?
-  LmsChapterLike            LmsChapterLike[]
-  LmsComment                LmsComment[]
-  lmsEnrollments            LmsEnrollment[]
   ModerationAppeal          ModerationAppeal[]
   ModerationLog             ModerationLog[]
   notificationHistory       NotificationHistory[]
@@ -98,9 +105,13 @@ model User {
   userWeeklyChallenges      UserWeeklyChallenge[]
   coinLedger                CoinLedger[]
   userInventory             UserInventory[]
-  webinarRegistrations      WebinarRegistration[]
   joinedCircles             CommunityCircle[]        @relation("CircleMembers")
   circlesModerated          CommunityCircle[]        @relation("CircleModerators")
+  ebookReaderStates         EbookReaderState[]
+  ebookBadgeAwards          EbookBadgeAward[]
+
+  @@index([role, createdAt])
+  @@index([createdAt])
 }
 
 model Profile {
@@ -124,6 +135,51 @@ model Profile {
   specialisation         String?
   avatarUrl              String?
   user                   User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model LearnerProfile {
+  id               String                  @id @default(uuid())
+  parentId         String
+  name             String
+  age              String                  @default("11")
+  periodStatus     String?
+  worries          String[]                @default([])
+  avatar           String?
+  avatarLook       Json?
+  flowersCount     Int                     @default(0)
+  petalsCount      Int                     @default(0)
+  streakDays       Int                     @default(0)
+  completedLessons String[]                @default([])
+  lastActiveAt     DateTime?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  parent           User                    @relation("ParentLearners", fields: [parentId], references: [id], onDelete: Cascade)
+  lessonProgress   LearnerLessonProgress[]
+  activityResults  LearnerActivityResult[]
+  checkinAttempts  LearnerCheckinAttempt[]
+  badgeAwards      LearnerBadgeAward[]
+  petalLedger      LearnerPetalLedger[]
+  journalEntries   LearnerJournalEntry[]
+  ebookStates      EbookReaderState[]
+  ebookBadges      EbookBadgeAward[]
+
+  @@index([parentId])
+}
+
+model EtsyOrderClaim {
+  id              String    @id @default(uuid())
+  bookSlug        String?
+  buyerEmail      String?
+  buyerName       String?
+  claimedAt       DateTime?
+  claimedByUserId String?
+  createdAt       DateTime  @default(now())
+  isClaimed       Boolean   @default(false)
+  listingId       String?
+  receiptId       String?
+  updatedAt       DateTime  @updatedAt
+
+  @@map("etsy_order_claims")
 }
 
 model PersonalizationProfile {
@@ -253,71 +309,6 @@ model CycleRecord {
 }
 
 
-
-// ── Creative Learning Journey v2 ─────────────────────────────────────────────
-
-model CreativeJourney {
-  id          String            @id @default(uuid())
-  title       String
-  description String
-  ageBand     String?
-  icon        String?
-  isActive    Boolean           @default(true)
-  createdAt   DateTime          @default(now())
-  updatedAt   DateTime          @updatedAt
-  episodes    CreativeEpisode[]
-}
-
-model CreativeEpisode {
-  id              String                 @id @default(uuid())
-  journeyId       String
-  title           String
-  description     String?
-  episodeIcon     String?
-  order           Int                    @default(0)
-  nodes           Json                   @default("[]")
-  totalXP         Int                    @default(145)
-  totalCoins      Int                    @default(83)
-  unlockCondition Json                   @default("{}")
-  isActive        Boolean                @default(true)
-  createdAt       DateTime               @default(now())
-  updatedAt       DateTime               @updatedAt
-  journey         CreativeJourney        @relation(fields: [journeyId], references: [id], onDelete: Cascade)
-  nodeProgresses  CreativeNodeProgress[]
-  gigiEntries     CreativeAskGigiEntry[]
-}
-
-model CreativeNodeProgress {
-  id         String          @id @default(uuid())
-  userId     String
-  episodeId  String
-  nodeId     String
-  status     String          @default("LOCKED")
-  xpEarned   Int             @default(0)
-  coinsEarned Int             @default(0)
-  lastScreen String?
-  nodeOrder  Json?
-  updatedAt  DateTime        @updatedAt
-  episode    CreativeEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  user       User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, episodeId, nodeId])
-  @@index([userId, episodeId])
-}
-
-model CreativeAskGigiEntry {
-  id        String          @id @default(uuid())
-  userId    String
-  episodeId String
-  nodeId    String
-  entryText String
-  createdAt DateTime        @default(now())
-  episode   CreativeEpisode @relation(fields: [episodeId], references: [id], onDelete: Cascade)
-  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@index([userId])
-  @@index([userId, episodeId])
-}
 
 model QuestTemplate {
   id                  String           @id @default(uuid())
@@ -598,6 +589,8 @@ model ExpertSessionSchedule {
 
   @@index([userId, status])
   @@index([batchId])
+  @@index([status, programId, scheduledAt])
+  @@index([programId, createdAt(sort: Desc)])
 }
 
 model ChatSession {
@@ -948,6 +941,8 @@ model BlogPost {
   author        BlogAuthor?       @relation(fields: [authorId], references: [id])
   ctas          BlogCTA[]         @relation("PostCTAs")
   categories    BlogCategory[]    @relation("PostCategories")
+
+  @@index([isDeleted, publishedAt])
 }
 
 model BlogStats {
@@ -1017,27 +1012,43 @@ model FriendMessage {
   @@index([matchId, createdAt])
 }
 
-model Book {
-  id          String      @id @default(uuid())
-  title       String
-  description String
-  price       Float
-  imageUrl    String?
-  stock       Int         @default(0)
-  isActive    Boolean     @default(true)
-  createdAt   DateTime    @default(now())
-  updatedAt   DateTime    @updatedAt
-  priceUS     Float?
-  priceUK     Float?
-  shippingIN  Float       @default(0)
-  shippingUS  Float       @default(0)
-  shippingUK  Float       @default(0)
-  codChargeIN Float       @default(40)
-  orderItems  OrderItem[]
+model Product {
+  id             String        @id @default(uuid())
+  slug           String?       @unique
+  title          String
+  subtitle       String?
+  description    String
+  type           ProductType   @default(BOOK)
+  format         ProductFormat @default(PHYSICAL)
+  author         String?
+  ageRange       String?
+  totalPages     Int?
+  price          Float
+  mrp            Float?
+  imageUrl       String?
+  stock          Int           @default(0)
+  isActive       Boolean       @default(true)
+  courseId       String?
+  landingPageUrl String?
+  highlights     Json?         @default("[]")
+  bundleItems    Json?         @default("[]")
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  priceUS        Float?
+  priceUK        Float?
+  shippingIN     Float         @default(0)
+  shippingUS     Float         @default(0)
+  shippingUK     Float         @default(0)
+  codChargeIN    Float         @default(40)
+  orderItems     OrderItem[]
+
+  @@index([createdAt])
+  @@index([type, isActive])
 }
 
 model Order {
   id                String          @id @default(uuid())
+  invoiceId         String?         @unique
   userId            String?
   guestEmail        String?
   guestName         String?
@@ -1049,12 +1060,13 @@ model Order {
   paymentMethod     PaymentMethod
   paymentStatus     PaymentStatus   @default(PENDING)
   orderStatus       OrderStatus     @default(PLACED)
+  hasPhysicalItems  Boolean         @default(true)
   country           String?         @default("IN")
   currency          String          @default("INR")
-  shippingAddress   String
-  city              String
-  state             String
-  pincode           String
+  shippingAddress   String?
+  city              String?
+  state             String?
+  pincode           String?
   razorpayOrderId   String?         @unique
   razorpayPaymentId String?
   razorpaySignature String?
@@ -1074,6 +1086,9 @@ model Order {
   coupon            DiscountCoupon? @relation(fields: [couponId], references: [id])
   user              User?           @relation(fields: [userId], references: [id])
   items             OrderItem[]
+
+  @@index([createdAt])
+  @@index([orderStatus, createdAt])
 }
 
 model DiscountCoupon {
@@ -1093,13 +1108,13 @@ model DiscountCoupon {
 }
 
 model OrderItem {
-  id       String @id @default(uuid())
-  orderId  String
-  bookId   String
-  quantity Int
-  price    Float
-  book     Book   @relation(fields: [bookId], references: [id])
-  order    Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  id        String  @id @default(uuid())
+  orderId   String
+  productId String
+  quantity  Int
+  price     Float
+  product   Product @relation(fields: [productId], references: [id])
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
 }
 
 /// A card visible in the "My Daily Insights" carousel on the tracker home screen.
@@ -1239,11 +1254,18 @@ model Enquiry {
   schoolType     String?
   cityState      String?
   totalGirls     Int?
+  studentCount   Int?
+  board          String?
   contactName    String?
+  contactRole    String?
   email          String?
   phone          String?
   preferredTime  String?
+  preferredWeek  String?
+  wantsDemo      Boolean?
   goals          String?
+  status         String   @default("NEW")
+  followUpAt     DateTime?
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
   details        String?
@@ -1284,6 +1306,8 @@ model Program {
   expertSessions ExpertSessionSchedule[]
   enrollments    ProgramEnrollment[]
   batches        ProgramBatch[]
+
+  @@index([createdAt])
 }
 
 model ProgramBatch {
@@ -1323,6 +1347,7 @@ model ProgramEnrollment {
 
   @@unique([userId, programId])
   @@index([batchId])
+  @@index([createdAt])
 }
 
 model DemoSession {
@@ -1412,6 +1437,9 @@ model School {
   students             SchoolStudent[]
   teachers             SchoolTeacher[]
   coordinators         User[]                  @relation("SchoolCoordinator")
+
+  @@index([mouSignedDate(sort: Desc)])
+  @@index([createdAt])
 }
 
 model SchoolProgramConfig {
@@ -1555,47 +1583,6 @@ model SchoolStudent {
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
   school           School    @relation(fields: [schoolId], references: [id], onDelete: Cascade)
-}
-
-model Webinar {
-  id             String                @id @default(uuid())
-  slug           String?               @unique @default(uuid())
-  title          String
-  description    String
-  price          Float
-  date           DateTime
-  zoomLink       String?
-  isActive       Boolean               @default(true)
-  altform        String?
-  mode           WebinarMode           @default(ONLINE)
-  link           String?
-  instructor     String?
-  createdAt      DateTime              @default(now())
-  updatedAt      DateTime              @updatedAt
-  seoDescription String?
-  seoKeywords    String?
-  seoTitle       String?
-  registrations  WebinarRegistration[]
-}
-
-model WebinarRegistration {
-  id                String        @id @default(uuid())
-  webinarId         String
-  userId            String?
-  guestName         String?
-  guestEmail        String?
-  guestPhone        String?
-  paymentStatus     PaymentStatus @default(PENDING)
-  paymentMethod     PaymentMethod @default(ONLINE)
-  razorpayOrderId   String?       @unique
-  razorpayPaymentId String?
-  razorpaySignature String?
-  amount            Float
-  currency          String        @default("INR")
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  user              User?         @relation(fields: [userId], references: [id])
-  webinar           Webinar       @relation(fields: [webinarId], references: [id], onDelete: Cascade)
 }
 
 model ExpertCalendarSettings {
@@ -1743,142 +1730,6 @@ model UserSosPreference {
 
 
 
-model LmsCourse {
-  id           String          @id @default(uuid())
-  title        String
-  description  String
-  timeDuration Int
-  thumbnailUrl String?
-  price        Float           @default(0)
-  isFree       Boolean         @default(true)
-  isActive     Boolean         @default(true)
-  createdAt    DateTime        @default(now())
-  updatedAt    DateTime        @updatedAt
-  highlights   String[]        @default([])
-  category     String?
-  enrollments  LmsEnrollment[]
-  modules      LmsModule[]
-}
-
-model LmsModule {
-  id           String       @id @default(uuid())
-  courseId     String
-  title        String
-  description  String?
-  timeDuration Int?
-  thumbnailUrl String?
-  order        Int          @default(0)
-  createdAt    DateTime     @default(now())
-  updatedAt    DateTime     @updatedAt
-  chapters     LmsChapter[]
-  course       LmsCourse    @relation(fields: [courseId], references: [id], onDelete: Cascade)
-
-  @@index([courseId])
-}
-
-model LmsChapter {
-  id               String         @id @default(uuid())
-  moduleId         String
-  title            String
-  description      String?
-  thumbnailUrl     String?
-  type             LmsChapterType
-  order            Int            @default(0)
-  createdAt        DateTime       @default(now())
-  updatedAt        DateTime       @updatedAt
-  faqs             Json           @default("[]")
-  goodToKnowPoints String[]       @default([])
-  assessment       LmsAssessment?
-  module           LmsModule      @relation(fields: [moduleId], references: [id], onDelete: Cascade)
-  progress         LmsProgress[]
-  video            LmsVideo?
-
-  @@index([moduleId])
-}
-
-model LmsVideo {
-  id        String     @id @default(uuid())
-  chapterId String     @unique
-  videoUrl  String
-  duration  Int
-  createdAt DateTime   @default(now())
-  updatedAt DateTime   @updatedAt
-  chapter   LmsChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
-}
-
-model LmsAssessment {
-  id           String     @id @default(uuid())
-  chapterId    String     @unique
-  questions    Json       @default("[]")
-  passingScore Int        @default(80)
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
-  chapter      LmsChapter @relation(fields: [chapterId], references: [id], onDelete: Cascade)
-}
-
-model LmsEnrollment {
-  id                String        @id @default(uuid())
-  userId            String
-  courseId          String
-  status            String        @default("ACTIVE")
-  razorpayOrderId   String?
-  razorpayPaymentId String?
-  pricePaid         Float         @default(0)
-  currency          String        @default("INR")
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  course            LmsCourse     @relation(fields: [courseId], references: [id], onDelete: Cascade)
-  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-  progress          LmsProgress[]
-
-  @@unique([userId, courseId])
-  @@index([userId])
-}
-
-model LmsProgress {
-  id           String        @id @default(uuid())
-  enrollmentId String
-  chapterId    String
-  isCompleted  Boolean       @default(false)
-  score        Int?
-  watchTime    Int?
-  completedAt  DateTime?
-  updatedAt    DateTime      @updatedAt
-  answers      Json?
-  chapter      LmsChapter    @relation(fields: [chapterId], references: [id], onDelete: Cascade)
-  enrollment   LmsEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
-
-  @@unique([enrollmentId, chapterId])
-}
-
-model LmsChapterLike {
-  id        String   @id @default(uuid())
-  chapterId String
-  userId    String
-  createdAt DateTime @default(now())
-  User      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([chapterId, userId])
-  @@index([chapterId])
-}
-
-model LmsComment {
-  id             String   @id @default(uuid())
-  chapterId      String
-  authorId       String
-  authorName     String
-  authorInitials String
-  text           String
-  likes          Int      @default(0)
-  likedUsers     String[] @default([])
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
-  User           User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
-
-  @@index([chapterId])
-}
-
-
 enum MessageType {
   TEXT
   VOICE
@@ -2001,6 +1852,20 @@ enum PaymentStatus {
   REFUNDED
 }
 
+enum ProductType {
+  COURSE
+  EBOOK
+  BOOK
+  WORKBOOK
+  COMBO
+}
+
+enum ProductFormat {
+  DIGITAL
+  PHYSICAL
+  HYBRID
+}
+
 enum OrderStatus {
   PLACED
   PROCESSING
@@ -2057,11 +1922,6 @@ enum AssetType {
   IMPACT_VIDEO
 }
 
-enum WebinarMode {
-  ONLINE
-  OFFLINE
-}
-
 enum JournalMode {
   free_write
   guided_prompt
@@ -2088,7 +1948,582 @@ enum SosStatus {
   RESOLVED
 }
 
-enum LmsChapterType {
-  VIDEO
-  ASSESSMENT
+// ── Interactive HerNext Course Module (Seeded + Runtime Progress) ─────────────
+
+model Course {
+  id                String             @id
+  slug              String?            @unique
+  title             String
+  description       String             @default("")
+  thumbnailUrl      String?
+  audience          String
+  price             Float              @default(999)
+  mrp               Float              @default(1998)
+  isFree            Boolean            @default(false)
+  isActive          Boolean            @default(true)
+  videoLanguage     String             @default("Hinglish")
+  captionLanguage   String             @default("en")
+  activityLanguage  String             @default("en")
+  chapterCount      Int                @default(4)
+  lessonCount       Int                @default(15)
+  unlockRule        String             @default("sequential")
+  parentPreview     String             @default("all_lessons")
+  lessonSteps       Json               @default("[]")
+  playUnlockRule    Json               @default("{}")
+  certificateConfig Json               @default("{}")
+  version           String             @default("2026-11-11")
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+  chapters          CourseChapter[]
+  checkins          CourseCheckin[]
+  enrollments       CourseEnrollment[]
+}
+
+model CourseEnrollment {
+  id                String   @id @default(uuid())
+  userId            String
+  courseId          String
+  status            String   @default("ACTIVE")
+  razorpayOrderId   String?
+  razorpayPaymentId String?
+  pricePaid         Float    @default(0)
+  currency          String   @default("INR")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  course            Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, courseId])
+  @@index([userId])
+  @@index([courseId])
+}
+
+model CourseChapter {
+  id             String         @id
+  courseId       String
+  number         Int
+  worldName      String
+  theme          String
+  sortOrder      Int
+  colors         Json           @default("{}")
+  iconSvgPath    String
+  expert         Json           @default("{}")
+  unlockRequires String?
+  calmMode       Boolean        @default(false)
+  contentStatus  String         @default("medical_review_pending")
+  images         Json           @default("{}")
+  checkinId      String?
+  badgeId        String?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  course         Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  lessons        CourseLesson[]
+  checkin        CourseCheckin?
+
+  @@index([courseId])
+}
+
+model CourseLesson {
+  id             String                  @id
+  code           String
+  chapterId      String
+  sortOrder      Int
+  orderInChapter Int
+  title          String
+  tagline        String
+  contentStatus  String                  @default("medical_review_pending")
+  calmMode       Boolean                 @default(false)
+  unlockRequires String?
+  freePreview    Boolean                 @default(false)
+  video          Json                    @default("{}")
+  topics         Json                    @default("[]")
+  pauseAndThink  Json                    @default("[]")
+  discoverCards  Json                    @default("[]")
+  reflect        Json                    @default("{}")
+  completion     Json                    @default("{}")
+  imageIds       Json                    @default("{}")
+  createdAt      DateTime                @default(now())
+  updatedAt      DateTime                @updatedAt
+  chapter        CourseChapter           @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  activity       CourseActivity?
+  progress       LearnerLessonProgress[]
+
+  @@index([chapterId])
+}
+
+model CourseActivity {
+  id               String                  @id
+  lessonId         String                  @unique
+  name             String
+  estMinutes       Int                     @default(3)
+  petalsOnComplete Int                     @default(10)
+  engine           String
+  instructions     String                  @default("")
+  config           Json                    @default("{}")
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  lesson           CourseLesson            @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  results          LearnerActivityResult[]
+}
+
+model CourseCheckin {
+  id                String                  @id
+  courseId          String
+  chapterId         String?                 @unique
+  title             String
+  questionCount     Int                     @default(10)
+  passMark          Int                     @default(7)
+  timer             Boolean                 @default(false)
+  lives             Boolean                 @default(false)
+  hintsReducePetals Boolean                 @default(false)
+  badgeOnPass       String?
+  perfectScoreBadge String?
+  failTitle         String                  @default("Almost there!")
+  reviewLinks       Json                    @default("[]")
+  questions         Json                    @default("[]")
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @updatedAt
+  course            Course                  @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  chapter           CourseChapter?          @relation(fields: [chapterId], references: [id], onDelete: Cascade)
+  attempts          LearnerCheckinAttempt[]
+}
+
+model CourseBadge {
+  id                String              @id
+  name              String
+  type              String
+  hiddenUntilEarned Boolean             @default(false)
+  description       String
+  rule              Json                @default("{}")
+  sortOrder         Int                 @default(0)
+  petalsOnAward     Int                 @default(0)
+  imageId           String?
+  shownToParent     Boolean             @default(true)
+  unlocksShopItem   String?
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  awards            LearnerBadgeAward[]
+}
+
+model CourseShopItem {
+  id                String   @id
+  category          String
+  name              String
+  pricePetals       Int      @default(0)
+  requiresBadgeId   String?
+  freeOnSignup      Boolean  @default(false)
+  placeableInGarden Boolean  @default(true)
+  imageId           String?
+  sortOrder         Int      @default(0)
+  metadata          Json     @default("{}")
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+}
+
+model CourseCopyPool {
+  id        String   @id
+  data      Json     @default("{}")
+  updatedAt DateTime @updatedAt
+}
+
+model LearnerLessonProgress {
+  id                String         @id @default(uuid())
+  learnerId         String
+  lessonId          String
+  watchPositionS    Int            @default(0)
+  watchPercent      Int            @default(0)
+  stepsDone         String[]       @default([])
+  pauseThinkAnswers Json           @default("{}")
+  reflectAnswers    Json           @default("{}")
+  bustedMyths       String[]       @default([])
+  completedAt       DateTime?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  learner           LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  lesson            CourseLesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, lessonId])
+  @@index([learnerId])
+}
+
+model LearnerActivityResult {
+  id          String         @id @default(uuid())
+  learnerId   String
+  activityId  String
+  score       Int            @default(0)
+  flags       String[]       @default([])
+  completedAt DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  learner     LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  activity    CourseActivity @relation(fields: [activityId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, activityId])
+  @@index([learnerId])
+}
+
+model LearnerCheckinAttempt {
+  id        String         @id @default(uuid())
+  learnerId String
+  checkinId String
+  answers   Json           @default("{}")
+  score     Int
+  passed    Boolean
+  createdAt DateTime       @default(now())
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  checkin   CourseCheckin  @relation(fields: [checkinId], references: [id], onDelete: Cascade)
+
+  @@index([learnerId, checkinId])
+}
+
+model LearnerBadgeAward {
+  id               String         @id @default(uuid())
+  learnerId        String
+  badgeId          String
+  sharedWithParent Boolean        @default(false)
+  awardedAt        DateTime       @default(now())
+  learner          LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  badge            CourseBadge    @relation(fields: [badgeId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, badgeId])
+  @@index([learnerId])
+}
+
+model LearnerPetalLedger {
+  id        String         @id @default(uuid())
+  learnerId String
+  ruleId    String
+  delta     Int
+  refId     String?
+  createdAt DateTime       @default(now())
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@index([learnerId])
+  @@index([learnerId, ruleId, refId])
+}
+
+model LearnerJournalEntry {
+  id           String         @id @default(uuid())
+  learnerId    String
+  lessonId     String?
+  chapterTitle String         @default("MY REFLECTIONS")
+  chapterColor String         @default("#5A4385")
+  prompt       String?
+  text         String
+  stickerIndex Int            @default(0)
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  learner      LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@index([learnerId])
+}
+
+model OrderRefundRequest {
+  id            String   @id @default(uuid())
+  orderId       String
+  userId        String
+  referenceCode String   @unique
+  reason        String
+  feedback      String?
+  dataOption    String   @default("keep")
+  amount        Float    @default(0)
+  status        String   @default("REQUESTED")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@index([orderId])
+}
+
+model OrderIssueReport {
+  id            String   @id @default(uuid())
+  orderId       String
+  userId        String
+  referenceCode String   @unique
+  issueType     String
+  notes         String?
+  status        String   @default("OPEN")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([userId])
+  @@index([orderId])
+}
+
+model ParentConcern {
+  id        String   @id @default(uuid())
+  userId    String
+  learnerId String?
+  message   String
+  status    String   @default("RECEIVED")
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+model EbookReaderState {
+  id        String         @id @default(uuid())
+  userId    String
+  learnerId String
+  bookSlug  String
+  state     Json
+  createdAt DateTime       @default(now())
+  updatedAt DateTime       @updatedAt
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, bookSlug])
+  @@index([userId, bookSlug])
+}
+
+model EbookBadgeAward {
+  id        String         @id @default(uuid())
+  userId    String
+  learnerId String
+  bookSlug  String
+  badgeId   String
+  earnedAt  DateTime       @default(now())
+
+  user      User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  learner   LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, bookSlug, badgeId])
+  @@index([userId, bookSlug])
+}
+
+model SupportTicket {
+  id              String           @id @default(uuid())
+  ticketCode      String           @unique
+  source          String           @default("CONTACT_FORM")
+  productCategory String           @default("GENERAL")
+  category        String           @default("GENERAL")
+  subject         String
+  description     String           @db.Text
+  status          String           @default("OPEN")
+  priority        String           @default("NORMAL")
+
+  userId          String?
+  customerName    String?
+  customerEmail   String?
+  customerPhone   String?
+
+  orderId         String?
+  orderCode       String?
+  invoiceId       String?
+  productId       String?
+  productCode     String?
+  productTitle    String?
+
+  enquiryId       String?
+  refundRequestId String?
+  issueReportId   String?
+  parentConcernId String?
+
+  assignedToId    String?
+  assignedToName  String?
+  tags            String[]         @default([])
+  metadata        Json?
+
+  slaDueAt        DateTime?
+  firstResponseAt DateTime?
+  resolvedAt      DateTime?
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  messages        SupportMessage[]
+
+  @@index([userId])
+  @@index([orderId])
+  @@index([enquiryId])
+  @@index([status, priority])
+  @@index([source])
+  @@index([createdAt])
+}
+
+model SupportMessage {
+  id             String        @id @default(uuid())
+  ticketId       String
+  senderType     String        @default("CUSTOMER")
+  senderId       String?
+  senderName     String?
+  body           String        @db.Text
+  attachments    Json?
+  isInternalNote Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+
+  ticket         SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+
+  @@index([ticketId, createdAt])
+}
+
+// ── B1–B4 Unified Rewards Economy & Family Dashboard Models ───────────────────
+
+model Offering {
+  key              String   @id
+  name             String
+  shortName        String
+  ageBand          String
+  isFree           Boolean  @default(false)
+  requiresDelivery Boolean  @default(false)
+  colorBg          String
+  colorInk         String
+}
+
+model GardenLevel {
+  id                String @id
+  name              String
+  minLifetimePetals Int    @unique
+  sortOrder         Int
+}
+
+model RewardRule {
+  id             String  @id
+  offeringKey    String
+  eventType      String
+  label          String
+  petals         Int
+  capScope       String
+  entityKey      String?
+  maxOccurrences Int?
+  cadenceLabel   String  @default("")
+  status         String  @default("seed")
+  active         Boolean @default(true)
+
+  @@index([eventType, active])
+}
+
+model RewardBadge {
+  id                  String  @id
+  offeringKey         String
+  name                String
+  howToEarn           String
+  icon                String
+  colorBg             String
+  colorInk            String
+  bonusPetals         Int     @default(0)
+  metric              String
+  goal                Int
+  secretUntilEarned   Boolean @default(false)
+  showToParentDefault Boolean @default(true)
+  sortOrder           Int
+  status              String  @default("seed")
+  active              Boolean @default(true)
+
+  @@index([metric, active])
+}
+
+model ShopItem {
+  id              String  @id
+  category        String
+  name            String
+  pricePetals     Int
+  requiresBadgeId String?
+  freeOnSignup    Boolean @default(false)
+  icon            String  @default("✨")
+  sortOrder       Int
+  status          String  @default("seed")
+  active          Boolean @default(true)
+}
+
+model ChildEntitlement {
+  childId       String
+  offeringKey   String
+  status        String   @default("active") // active | awaiting_delivery | revoked
+  sourceOrderId String?
+  updatedAt     DateTime @updatedAt
+
+  @@id([childId, offeringKey])
+  @@index([childId])
+}
+
+model LearningEvent {
+  id         String   @id
+  childId    String
+  type       String
+  occurredAt DateTime
+  localDate  String
+  payload    Json     @default("{}")
+  receivedAt DateTime @default(now())
+  result     Json?
+
+  @@index([childId, occurredAt])
+}
+
+model ChildMetric {
+  childId String
+  metric  String
+  value   Int    @default(0)
+
+  @@id([childId, metric])
+}
+
+model ChildMetricEntity {
+  childId String
+  metric  String
+  entity  String
+
+  @@id([childId, metric, entity])
+}
+
+model RewardAward {
+  childId  String
+  ruleId   String
+  capKey   String
+  ledgerId String?
+
+  @@id([childId, ruleId, capKey])
+}
+
+model ChildWallet {
+  childId        String   @id
+  balance        Int      @default(0)
+  lifetimeEarned Int      @default(0)
+  spent          Int      @default(0)
+  levelId        String   @default("sprout")
+  updatedAt      DateTime @updatedAt
+}
+
+model ChildBadge {
+  childId          String
+  badgeId          String
+  earnedAt         DateTime @default(now())
+  sharedWithParent Boolean  @default(true)
+
+  @@id([childId, badgeId])
+}
+
+model ChildInventory {
+  childId    String
+  shopItemId String
+  acquiredAt DateTime @default(now())
+
+  @@id([childId, shopItemId])
+}
+
+model ChildActiveDay {
+  childId   String
+  localDate String
+
+  @@id([childId, localDate])
+}
+
+model ChildWish {
+  childId     String
+  offeringKey String
+  status      String   @default("open") // open | fulfilled | dismissed
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([childId, offeringKey])
+}
+
+model GiftCode {
+  id               String    @id @default(uuid())
+  code             String    @unique
+  offeringKeys     String[]
+  recipientNote    String?
+  status           String    @default("ACTIVE") // ACTIVE | REDEEMED | EXPIRED
+  redeemedByUserId String?
+  redeemedAt       DateTime?
+  createdAt        DateTime  @default(now())
 }

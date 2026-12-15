@@ -2,6 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { ShopController } from "./shop.controller.js";
 import { validate } from "../../common/middleware/validate.js";
+import { requireParentAccess } from "../../common/middleware/parentAccess.js";
 import {
   createOrderSchema,
   payCardSchema,
@@ -29,23 +30,27 @@ const couponLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+router.get("/products", ShopController.getProducts);
+router.get("/products/:id", ShopController.getProduct);
+router.get("/feed.xml", ShopController.getMerchantFeedXml);
+
 /**
  * @openapi
  * /shop/books:
  *   get:
- *     summary: Get all active books
+ *     summary: Get all active products (legacy alias)
  *     tags: [Shop]
  *     responses:
  *       200:
- *         description: List of books
+ *         description: List of products
  */
-router.get("/books", ShopController.getBooks);
+router.get("/books", ShopController.getProducts);
 
 /**
  * @openapi
  * /shop/books/{id}:
  *   get:
- *     summary: Get book details
+ *     summary: Get product details (legacy alias)
  *     tags: [Shop]
  *     parameters:
  *       - in: path
@@ -55,10 +60,9 @@ router.get("/books", ShopController.getBooks);
  *           type: string
  *     responses:
  *       200:
- *         description: Book details
+ *         description: Product details
  */
-router.get("/books/:id", ShopController.getBook);
-router.get("/webinars/:slug", ShopController.getWebinarBySlug);
+router.get("/books/:id", ShopController.getProduct);
 
 /**
  * @openapi
@@ -216,7 +220,8 @@ router.post("/webhook/paypal", ShopController.paypalWebhook);
 import { authenticate } from "../../common/middleware/auth.js";
 import { requireAdmin } from "../../common/middleware/requireAdmin.js";
 
-router.get("/orders/me", authenticate, ShopController.getUserOrders);
+router.get("/orders/me", authenticate, requireParentAccess, ShopController.getUserOrders);
+router.get("/orders/:orderId/receipt", authenticate, ShopController.getReceipt);
 
 router.get("/admin/coupons", authenticate, requireAdmin, ShopController.adminListCoupons);
 router.post("/admin/coupons", authenticate, requireAdmin, ShopController.adminCreateCoupon);

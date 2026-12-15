@@ -16,27 +16,18 @@ router.use(requireAdmin);
 
 router.get("/stats", AdminController.getStats);
 router.get("/users", AdminController.getUsers);
+router.post("/users/test-user", AdminController.createTestUser);
+router.get("/users/next-test-phone", AdminController.getNextTestPhone);
 router.get("/users/:id", AdminController.getUser);
 router.get("/users/:id/overview", AdminController.getUserOverview);
 router.patch("/users/:id/status", AdminController.updateUserStatus);
 router.delete("/users/:id", AdminController.deleteUser);
+router.post("/users/:id/reset-data", AdminController.resetUserData);
 router.patch("/users/:id/approve-peer", AdminController.approvePeer);
 router.patch("/users/:id/approve-certification", AdminController.approveCertification);
 router.patch("/users/:id/unapprove-assessment", AdminController.unapproveAssessment);
 router.patch("/users/:id/revoke-peer", AdminController.revokePeer);
 router.get("/mentors", AdminController.getMentors);
-
-// Learning Journey Management
-router.get("/learning/journeys", AdminController.getJourneys);
-router.get("/learning/journeys/:id", AdminController.getJourney);
-router.post("/learning/journeys", AdminController.createJourney);
-router.patch("/learning/journeys/:id", AdminController.updateJourney);
-router.delete("/learning/journeys/:id", AdminController.deleteJourney);
-
-// Episode Management
-router.post("/learning/journeys/:journeyId/episodes", AdminController.createEpisode);
-router.patch("/learning/episodes/:id", AdminController.updateEpisode);
-router.delete("/learning/episodes/:id", AdminController.deleteEpisode);
 
 // File Upload
 router.post("/upload", upload.single("file"), AdminController.upload);
@@ -57,19 +48,19 @@ router.patch("/orders/:id/active", AdminController.updateOrderActiveStatus);
 router.post("/orders/:id/manual-payment", AdminController.verifyManualPayment);
 router.post("/orders/:id/convert-to-cod", AdminController.convertToCod);
 
-// Book Management
+// Product & Bundle Management
+router.get("/products", AdminController.getBooks);
+router.get("/products/:id", AdminController.getBook);
+router.post("/products", AdminController.createBook);
+router.patch("/products/:id", AdminController.updateBook);
+router.delete("/products/:id", AdminController.deleteBook);
+
+// Legacy Book Management Aliases
 router.get("/books", AdminController.getBooks);
 router.get("/books/:id", AdminController.getBook);
 router.post("/books", AdminController.createBook);
 router.patch("/books/:id", AdminController.updateBook);
 router.delete("/books/:id", AdminController.deleteBook);
-
-// Webinar Management
-router.get("/webinars", AdminController.getWebinars);
-router.get("/webinars/:id", AdminController.getWebinar);
-router.post("/webinars", AdminController.createWebinar);
-router.patch("/webinars/:id", AdminController.updateWebinar);
-router.delete("/webinars/:id", AdminController.deleteWebinar);
 
 // Circle Management
 router.get("/circles", AdminController.getCircles);
@@ -80,6 +71,11 @@ router.delete("/circles/:id", AdminController.deleteCircle);
 // Enquiry Management
 router.get("/enquiries", AdminController.getEnquiries);
 router.get("/enquiries/:id", AdminController.getEnquiry);
+router.patch("/enquiries/:id", AdminController.updateEnquiry);
+
+// Newsletter Subscriber Management
+router.get("/newsletter/subscribers", AdminController.getNewsletterSubscribers);
+router.delete("/newsletter/subscribers/:id", AdminController.deleteNewsletterSubscriber);
 
 
 // ─── Tracker Content Management ─────────────────────────────────────────────
