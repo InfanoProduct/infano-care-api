@@ -39,5 +39,5 @@ COPY --from=builder /app/src/common/templates ./src/common/templates
 # Expose the API port
 EXPOSE 4000
 
-# Start the application with migrations
-CMD ["sh", "-c", "npx prisma migrate deploy && npm run start"]
+# Start the application with migrations and idempotent platform seed
+CMD ["sh", "-c", "npx prisma migrate deploy && npm run db:seed && npm run start"]
