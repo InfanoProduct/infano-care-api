@@ -95,7 +95,7 @@ export class BlogService {
 
     if (post.isPublished) {
       this.notifySubscribersOfNewArticle(post).catch(err => {
-        console.error("[BLOG] Failed to broadcast new article push notification:", err);
+        console.error("[BLOG] Failed to broadcast new article push notification");
       });
     }
 
@@ -133,7 +133,7 @@ export class BlogService {
     // If transitioned to published from unpublished
     if (!existing?.isPublished && updatedPost.isPublished) {
       this.notifySubscribersOfNewArticle(updatedPost).catch(err => {
-        console.error("[BLOG] Failed to broadcast published article push notification:", err);
+        console.error("[BLOG] Failed to broadcast published article push notification");
       });
     }
 
@@ -181,7 +181,7 @@ export class BlogService {
         skipDuplicates: true
       });
     } catch (err) {
-      console.error("[BLOG] Error in notifySubscribersOfNewArticle:", err);
+      console.error("[BLOG] Error in notifySubscribersOfNewArticle");
     }
   }
 

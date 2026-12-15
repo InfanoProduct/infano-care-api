@@ -41,13 +41,14 @@ model User {
   parentPin                 String?
   parentConsent             Boolean                  @default(false)
   learningStyle             String?                  @default("side_by_side")
-  whatsappWeeklySummary     Boolean                  @default(true)
-  whatsappLessonNudge       Boolean                  @default(true)
+  whatsappWeeklySummary     Boolean                  @default(false)
+  whatsappLessonNudge       Boolean                  @default(false)
   whatsappNudgeTime         String?                  @default("6:30 PM")
   pinAskMode                String                   @default("always")
-  notifyOrderUpdates        Boolean                  @default(true)
-  improveCourseOptIn        Boolean                  @default(true)
+  notifyOrderUpdates        Boolean                  @default(false)
+  improveCourseOptIn        Boolean                  @default(false)
   communityWaitlist         Boolean                  @default(false)
+  familyAuthority           FamilyAuthority?
   learners                  LearnerProfile[]         @relation("ParentLearners")
   tempPasswordExpiresAt     DateTime?
   articleBookmarks          ArticleBookmark[]
@@ -138,10 +139,21 @@ model Profile {
 }
 
 model LearnerProfile {
+  childEntitlement ChildEntitlement[]
+  learningEvent LearningEvent[]
+  childMetric ChildMetric[]
+  childMetricEntity ChildMetricEntity[]
+  rewardAward RewardAward[]
+  childWallet ChildWallet?
+  childBadge ChildBadge[]
+  childInventory ChildInventory[]
+  childActiveDay ChildActiveDay[]
+  childWish ChildWish[]
+  concerns ParentConcern[]
   id               String                  @id @default(uuid())
   parentId         String
   name             String
-  age              String                  @default("11")
+  age              String
   periodStatus     String?
   worries          String[]                @default([])
   avatar           String?
@@ -1047,6 +1059,8 @@ model Product {
 }
 
 model Order {
+  checkoutQuote Json?
+  paidDispatch PaidOrderDispatch?
   id                String          @id @default(uuid())
   invoiceId         String?         @unique
   userId            String?
@@ -2250,6 +2264,7 @@ model OrderIssueReport {
 }
 
 model ParentConcern {
+  learner LearnerProfile? @relation(fields: [learnerId], references: [id], onDelete: SetNull)
   id        String   @id @default(uuid())
   userId    String
   learnerId String?
@@ -2292,6 +2307,15 @@ model EbookBadgeAward {
 }
 
 model SupportTicket {
+  requestType       String    @default("GENERAL")
+  trackingHash      String?
+  intakeKey         String? @unique
+  acknowledgedAt    DateTime?
+  acknowledgeDueAt  DateTime?
+  resolutionDueAt   DateTime?
+  outerDueAt        DateTime?
+  history           SupportTicketEvent[]
+  alerts            SupportDeadlineAlert[]
   id              String           @id @default(uuid())
   ticketCode      String           @unique
   source          String           @default("CONTACT_FORM")
@@ -2331,6 +2355,8 @@ model SupportTicket {
   updatedAt       DateTime         @updatedAt
 
   messages        SupportMessage[]
+
+  @@index([requestType, status])
 
   @@index([userId])
   @@index([orderId])
@@ -2426,6 +2452,7 @@ model ShopItem {
 }
 
 model ChildEntitlement {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId       String
   offeringKey   String
   status        String   @default("active") // active | awaiting_delivery | revoked
@@ -2437,6 +2464,7 @@ model ChildEntitlement {
 }
 
 model LearningEvent {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   id         String   @id
   childId    String
   type       String
@@ -2450,6 +2478,7 @@ model LearningEvent {
 }
 
 model ChildMetric {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId String
   metric  String
   value   Int    @default(0)
@@ -2458,6 +2487,7 @@ model ChildMetric {
 }
 
 model ChildMetricEntity {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId String
   metric  String
   entity  String
@@ -2466,6 +2496,7 @@ model ChildMetricEntity {
 }
 
 model RewardAward {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId  String
   ruleId   String
   capKey   String
@@ -2475,6 +2506,7 @@ model RewardAward {
 }
 
 model ChildWallet {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId        String   @id
   balance        Int      @default(0)
   lifetimeEarned Int      @default(0)
@@ -2484,15 +2516,17 @@ model ChildWallet {
 }
 
 model ChildBadge {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId          String
   badgeId          String
   earnedAt         DateTime @default(now())
-  sharedWithParent Boolean  @default(true)
+  sharedWithParent Boolean  @default(false)
 
   @@id([childId, badgeId])
 }
 
 model ChildInventory {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId    String
   shopItemId String
   acquiredAt DateTime @default(now())
@@ -2501,6 +2535,7 @@ model ChildInventory {
 }
 
 model ChildActiveDay {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId   String
   localDate String
 
@@ -2508,6 +2543,7 @@ model ChildActiveDay {
 }
 
 model ChildWish {
+  learner LearnerProfile @relation(fields: [childId], references: [id], onDelete: Cascade)
   childId     String
   offeringKey String
   status      String   @default("open") // open | fulfilled | dismissed
@@ -2526,4 +2562,99 @@ model GiftCode {
   redeemedByUserId String?
   redeemedAt       DateTime?
   createdAt        DateTime  @default(now())
+}
+
+model FamilyAuthority {
+  userId String @id
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider String
+  reference String @unique
+  binding String
+  verifiedAt DateTime
+  expiresAt DateTime
+  grantId String? @unique
+  version String?
+  locale String?
+  learnerIds String[] @default([])
+  choices Json?
+}
+
+model FamilyConsentEvent {
+  id String @id @default(uuid())
+  actorId String
+  learnerId String?
+  purpose String
+  action String
+  version String
+  locale String
+  channel String @default("web")
+  reference String
+  notice Json
+  createdAt DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([reference])
+}
+
+model DeletionJob {
+  id String @id
+  ownerId String
+  subjectId String @unique
+  status String @default("PENDING")
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  createdAt DateTime @default(now())
+  completedAt DateTime?
+  evidenceRef String?
+  concernIds String[] @default([])
+
+  @@index([ownerId, createdAt])
+  @@index([status, nextAttemptAt])
+}
+
+model PaidOrderDispatch {
+  orderId String @id
+  order Order @relation(fields:[orderId], references:[id], onDelete:Cascade)
+  programEnrollmentIds String[] @default([])
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now())
+  emailSentAt DateTime?
+  completedAt DateTime?
+
+  @@index([nextAttemptAt])
+}
+
+model SupportTicketEvent {
+  id String @id @default(uuid())
+  ticketId String
+  ticket SupportTicket @relation(fields:[ticketId],references:[id],onDelete:Cascade)
+  actorId String?
+  status String
+  assignedToId String?
+  acknowledgedAt DateTime?
+  resolvedAt DateTime?
+  createdAt DateTime @default(now())
+
+  @@index([ticketId,createdAt])
+}
+
+model SupportDeadlineAlert {
+  ticketId String
+  kind String
+  ticket SupportTicket @relation(fields:[ticketId],references:[id],onDelete:Cascade)
+  createdAt DateTime @default(now())
+  deliveredAt DateTime?
+  nextAttemptAt DateTime @default(now())
+  attempts Int @default(0)
+
+  @@id([ticketId,kind])
+  @@index([deliveredAt,nextAttemptAt])
+}
+
+model ChannelSuppression {
+  channel String
+  contactHash String
+  createdAt DateTime @default(now())
+
+  @@id([channel,contactHash])
 }

@@ -1,7 +1,6 @@
 import { Router } from "express";
 import { UserController } from "./user.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
-import { upload } from "../../common/middleware/upload.js";
 
 const router = Router();
 
@@ -76,6 +75,6 @@ router.patch("/onboarding-step", UserController.updateOnboardingStep);
 router.post("/register-fcm-token", UserController.registerFcmToken);
 router.patch("/role", UserController.updateRole);
 router.put("/profile", UserController.updateProfile);
-router.post("/profile/avatar", upload.single("file"), UserController.uploadAvatar);
+router.post("/profile/avatar", (_req,res)=>res.status(410).json({error:"Private media upload is paused."}));
 
 export default router;

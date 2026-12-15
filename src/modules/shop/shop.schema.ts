@@ -68,6 +68,9 @@ export const orderItemSchema = z
   }));
 
 export const createOrderBodySchema = z.object({
+  quoteOnly: z.literal(true).optional(),
+  quoteId: z.string().length(64).optional(),
+  termsVersion: z.string().max(64).optional(),
   userId: z.string().optional().nullable(),
   guestEmail: z.string().trim().email("Invalid email address").max(100, "Invalid email address").optional().or(z.literal("")).nullable(),
   guestName: z.string().trim().min(2, "Invalid name").max(100, "Invalid name").optional().or(z.literal("")).nullable(),

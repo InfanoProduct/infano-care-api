@@ -12,6 +12,8 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
+    "db:migrate:status": "node --env-file=.env --env-file=.env.local node_modules/prisma/build/index.js migrate status",
+    "db:migrate:deploy": "node --env-file=.env --env-file=.env.local node_modules/prisma/build/index.js migrate deploy",
     "prisma:studio": "prisma studio",
     "seed:lms": "tsx --env-file=.env src/modules/lms/lms.seed.ts",
     "seed:course": "tsx --env-file=.env src/modules/course/course.seed.ts",

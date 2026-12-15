@@ -6,12 +6,6 @@ import { upload } from "../../common/middleware/upload.js";
 
 const router = Router();
 
-// Middleware to set upload folder
-const blogUploadFolder = (req: any, res: any, next: any) => {
-  req.query.folder = 'blog';
-  next();
-};
-
 // Public routes (for the main site)
 router.get("/posts/slug/:slug", BlogController.getPostBySlug);
 router.get("/posts", BlogController.getAllPosts);
@@ -53,6 +47,6 @@ router.patch("/ctas/:id", BlogController.updateCTA);
 router.delete("/ctas/:id", BlogController.deleteCTA);
 
 // Image Upload
-router.post("/upload-image", blogUploadFolder, upload.single("file"), BlogController.uploadImage);
+router.post("/upload-image", upload.single("file"), BlogController.uploadImage);
 
 export default router;

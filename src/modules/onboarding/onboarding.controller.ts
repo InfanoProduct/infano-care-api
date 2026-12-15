@@ -1,3 +1,4 @@
+import { grantConsent } from "../family/family.js";
 import { Request, Response, NextFunction } from "express";
 import { OnboardingService } from "./onboarding.service.js";
 import { z } from "zod";
@@ -77,8 +78,7 @@ export class OnboardingController {
 
   static async saveParentConsent(req: Request, res: Response, next: NextFunction) {
     try {
-      const userId = (req as any).user?.id || (req as any).userId;
-      const result = await OnboardingService.saveParentConsent(userId, req.body);
+      const result = await grantConsent(req);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }
@@ -86,7 +86,7 @@ export class OnboardingController {
   static async saveDaughterProfile(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).user?.id || (req as any).userId;
-      const result = await OnboardingService.saveDaughterProfile(userId, req.body);
+      const result = await OnboardingService.saveDaughterProfile(req, userId, req.body);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }
@@ -94,7 +94,7 @@ export class OnboardingController {
   static async saveParentSpace(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).user?.id || (req as any).userId;
-      const result = await OnboardingService.saveParentSpace(userId, req.body);
+      const result = await OnboardingService.saveParentSpace(req, userId, req.body);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }
@@ -135,7 +135,7 @@ export class OnboardingController {
   static async getOnboardingStatus(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).user?.id || (req as any).userId;
-      const result = await OnboardingService.getOnboardingStatus(userId);
+      const result = await OnboardingService.getOnboardingStatus(req, userId);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }

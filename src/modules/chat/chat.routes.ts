@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { ChatController } from './chat.controller.js';
 import { authenticate, optionalAuthenticate } from '../../common/middleware/auth.js';
-import { upload } from '../../common/middleware/upload.js';
 
 const router = Router();
 
@@ -21,7 +20,7 @@ const router = Router();
  *     security:
  *       - BearerAuth: []
  */
-router.post('/media', authenticate, upload.single('file'), ChatController.uploadMedia);
+router.post('/media', (_req,res)=>res.status(410).json({error:"Private media upload is paused."}));
 
 /**
  * @openapi

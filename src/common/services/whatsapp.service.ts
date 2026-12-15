@@ -1,3 +1,5 @@
+import { prisma } from "../../db/client.js";
+import { maySendOrderWhatsApp,suppressionHash } from "../../modules/support/message-policy.js";
 import { logger } from "../../config/logger.js";
 import { normalizePhone } from "../utils/phone.js";
 
@@ -10,7 +12,7 @@ interface SendTemplateResponse {
 /**
  * Generic helper to send a template message via WhatsApp Panel API
  */
-export async function sendWhatsAppTemplate(
+async function sendWhatsAppTemplate(
   phone: string,
   templateName: string,
   templateParams: string[]
@@ -21,20 +23,29 @@ export async function sendWhatsAppTemplate(
       return null;
     }
 
+    const normalized = normalizePhone(phone);
+    const approvedProvider = process.env.FAMILY_VERIFICATION_PROVIDER;
+    const suppressionSecret = process.env.COMMUNICATIONS_SUPPRESSION_SECRET;
+    if (process.env.ENABLE_APPROVED_WHATSAPP_ORDER_UPDATES !== "true" ||
+        !approvedProvider || approvedProvider==="local-test" || !suppressionSecret || suppressionSecret.length<32) return null;
+    const user = await prisma.user.findUnique({where:{phone:normalized},
+      select:{id:true,phone:true,email:true,role:true,accountStatus:true,parentConsent:true,notifyOrderUpdates:true,familyAuthority:true}});
+    const channel = "WHATSAPP";
+    const contactHash = suppressionHash(channel,normalized,suppressionSecret);
+    const suppression = await prisma.channelSuppression.findUnique({where:{channel_contactHash:{channel,contactHash}}});
+    if (!maySendOrderWhatsApp(user,approvedProvider,Boolean(suppression))) return null;
     const apiKey = process.env.WHATSAPP_API_KEY;
     const sessionId = process.env.WHATSAPP_SESSION_ID;
 
     // Check if configuration is available
     if (!apiKey || !sessionId || apiKey.includes("your_whatsapp_api_key_here") || sessionId.includes("your_whatsapp_session_id_here")) {
       logger.warn(
-        { templateName, to: phone },
+        { templateName },
         "[WHATSAPP] WhatsApp credentials not configured or placeholder detected in environment variables. Trigger skipped."
       );
       return null;
     }
 
-    // Normalize phone number to country code format (without leading +)
-    const normalized = normalizePhone(phone);
     const cleanPhone = normalized.replace(/^\+/, "");
 
     const baseUrl = process.env.WHATSAPP_BASE_URL || "https://wa.optimml.com";
@@ -47,7 +58,7 @@ export async function sendWhatsAppTemplate(
       templateParams,
     };
 
-    logger.info({ to: cleanPhone, templateName, templateParams }, "[WHATSAPP] Sending template message request");
+
 
     const response = await fetch(url, {
       method: "POST",
@@ -59,20 +70,19 @@ export async function sendWhatsAppTemplate(
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
       logger.error(
-        { status: response.status, statusText: response.statusText, error: errorText, templateName },
+        { status: response.status, templateName },
         "[WHATSAPP] Failed to send template message via WhatsApp API"
       );
-      return { success: false, error: errorText };
+      return { success: false, error: "Delivery unavailable" };
     }
 
     const data = await response.json() as any;
-    logger.info({ data, templateName }, "[WHATSAPP] Template message sent successfully");
+
     return { success: true, messageId: data?.messageId || data?.id };
   } catch (error: any) {
-    logger.error({ error, templateName }, "[WHATSAPP] Exception occurred while sending WhatsApp message");
-    return { success: false, error: error?.message || String(error) };
+    logger.error({ templateName }, "[WHATSAPP] Exception occurred while sending WhatsApp message");
+    return { success: false, error: "Delivery unavailable" };
   }
 }
 
@@ -92,8 +102,8 @@ export async function sendOrderConfirmationWhatsApp(
   const params = [
     data.customerName || "Customer",
     data.orderId,
-    data.bookTitle,
-    data.address,
+    "Your order",
+    "See your order details after signing in",
   ];
   return sendWhatsAppTemplate(phone, templateName, params);
 }

@@ -78,7 +78,7 @@ export class QuestService {
           });
           existingQuests.unshift(newQuest);
         } catch (e: any) {
-          if (e.code !== 'P2002') console.error('[QUEST] Error adding Track Your Period quest:', e);
+          if (e.code !== 'P2002') console.error('[QUEST] Error adding Track Your Period quest');
         }
       }
 
@@ -115,7 +115,6 @@ export class QuestService {
     const level = userLevel?.currentLevel || 1;
     const today = startOfDay; // Re-define today for creation logic
 
-    console.log(`[QUEST_GEN] User ${userId} context: Phase=${phase}, Level=${level}, TrackerConfigured=${isTrackerConfigured}`);
 
     // 3. Fetch all active daily quest templates (excluding Curiosity Quest)
     const templates = await prisma.questTemplate.findMany({
@@ -131,10 +130,8 @@ export class QuestService {
       },
     });
 
-    console.log(`[QUEST_GEN] Found ${templates.length} active matching templates`);
 
     if (templates.length === 0) {
-      console.log(`[QUEST_GEN] ⚠️ NO ACTIVE TEMPLATES FOUND. Database might need seeding.`);
       return [];
     }
 
@@ -202,7 +199,6 @@ export class QuestService {
     const peerlineQuest = connectTemplates.find(t => t.title === "PeerLine Connection") || connectTemplates[0];
     if (peerlineQuest) selectedTemplates.push(peerlineQuest);
 
-    console.log(`[QUEST_GEN] Final 6-Quest Pool selection: ${selectedTemplates.length} templates. Saving...`);
 
     // 5. Save to userDailyQuests
     try {
@@ -223,7 +219,7 @@ export class QuestService {
       // already generated the quests for today. We can safely ignore this 
       // and just proceed to fetch the existing ones.
       if (error.code !== 'P2002') {
-        console.error("[QUEST] Error creating daily quests:", error);
+        console.error("[QUEST] Error creating daily quests");
         throw error;
       }
     }
@@ -271,37 +267,6 @@ export class QuestService {
       startOfToday.setHours(0, 0, 0, 0);
       const past24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-      const todayLog = await prisma.cycleLog.findFirst({
-        where: {
-          userId,
-          OR: [
-            { date: { gte: startOfToday } },
-            { updatedAt: { gte: past24h } }
-          ]
-        }
-      });
-
-      if (todayLog) {
-        await this.evaluateCompletion(userId, { type: "log_saved" });
-      }
-
-      // Check if a journal entry has been created or updated for today to auto-complete Gratitude Note
-      const todayJournal = await prisma.journalEntry.findFirst({
-        where: {
-          userId,
-          isDeleted: false,
-          OR: [
-            { createdAt: { gte: startOfToday } },
-            { createdAt: { gte: past24h } }
-          ]
-        }
-      });
-
-      if (todayJournal) {
-        await this.evaluateCompletion(userId, { type: "reflection_added" });
-        await this.evaluateCompletion(userId, { type: "journal_entry_created" });
-      }
-
       // Check if a community post has been created for today to auto-complete Connect & Share
       const todayPost = await prisma.communityPost.findFirst({
         where: {
@@ -327,7 +292,7 @@ export class QuestService {
         await this.evaluateCompletion(userId, { type: "episode_started" });
       }
     } catch (err) {
-      console.error("[QUEST] Error in syncTrackerQuestStatus:", err);
+      console.error("[QUEST] Error in syncTrackerQuestStatus");
     }
   }
 
@@ -423,7 +388,7 @@ export class QuestService {
       const weeklyPoints = await this.evaluateWeeklyCompletion(userId, event);
       totalPoints += weeklyPoints;
     } catch (err) {
-      console.error("[QUEST_SERVICE] Error evaluating weekly completion:", err);
+      console.error("[QUEST_SERVICE] Error evaluating weekly completion");
     }
 
     return totalPoints;
@@ -1029,7 +994,7 @@ export class QuestService {
         },
       };
     } catch (e) {
-      console.error("[QUEST] Error formatting user quest:", e);
+      console.error("[QUEST] Error formatting user quest");
       return q;
     }
   }
@@ -1064,7 +1029,7 @@ export class QuestService {
         };
       });
     } catch (e) {
-      console.error("[QUEST] Error formatting user quests:", e);
+      console.error("[QUEST] Error formatting user quests");
       return quests;
     }
   }

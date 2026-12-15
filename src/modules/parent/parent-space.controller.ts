@@ -1,3 +1,4 @@
+import { prisma } from "../../db/client.js";
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { ParentSpaceService } from "./parent-space.service.js";
@@ -162,12 +163,20 @@ export class ParentSpaceController {
     }
   }
 
+  static async deletions(req:Request,res:Response) {
+    const jobs = await prisma.$queryRaw`
+      SELECT id, CASE WHEN status='COMPLETE' THEN 'complete' ELSE 'pending' END AS status,
+        "createdAt","completedAt" FROM "DeletionJob" WHERE "ownerId"=${req.userId}
+      ORDER BY "createdAt" DESC LIMIT 25`;
+    res.set("Cache-Control","no-store").json({jobs});
+  }
+
   static async deleteLearner(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).userId as string;
       const learnerId = req.params.learnerId as string;
       const data = await ParentSpaceService.deleteLearnerProfile(userId, learnerId);
-      res.json(data);
+      res.set("Cache-Control","no-store").status(202).json(data);
     } catch (e) {
       next(e);
     }

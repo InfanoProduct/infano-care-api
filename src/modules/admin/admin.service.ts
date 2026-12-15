@@ -5,15 +5,9 @@ import bcrypt from "bcryptjs";
 import { UserRole, Prisma } from "@prisma/client";
 import { normalizePhone } from "../../common/utils/phone.js";
 import crypto from "crypto";
-import Razorpay from "razorpay";
-import { env } from "../../config/env.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { logger } from "../../config/logger.js";
 
-const razorpay = new Razorpay({
-  key_id: env.RAZORPAY_KEY_ID || "",
-  key_secret: env.RAZORPAY_KEY_SECRET || "",
-});
 
 // Fast in-memory cache for admin dashboard stats (30-second TTL)
 const statsCache = new Map<string, { data: any; expiresAt: number }>();
@@ -483,16 +477,10 @@ export class AdminService {
         where: whereClause,
         skip,
         take: limit,
-        include: {
-          profile: true,
-          peerApplication: true,
-          learners: {
-            select: {
-              id: true,
-              name: true,
-              age: true
-            }
-          }
+        select: {
+          id:true, phone:true, email:true, role:true, createdAt:true, accountStatus:true,
+          onboardingStep:true, onboardingCompletedAt:true, peerOnboarding:true,
+          profile:{select:{displayName:true}}, peerApplication:{select:{status:true}}
         },
         orderBy: { createdAt: "desc" }
       }),
@@ -567,23 +555,10 @@ export class AdminService {
     if (!user) throw new Error('User not found');
 
     // Run independent database queries in parallel
-    const [learners, chapters, enquiries, parentLink, demoSessions] = await Promise.all([
-      prisma.learnerProfile.findMany({
-        where: { parentId: userId },
-        include: {
-          lessonProgress: { include: { lesson: true } },
-          badgeAwards: { include: { badge: true } }
-        },
-        orderBy: { createdAt: 'asc' }
-      }),
-      prisma.courseChapter.findMany({
-        orderBy: { sortOrder: 'asc' },
-        include: {
-          lessons: { orderBy: { sortOrder: 'asc' } }
-        }
-      }),
+    const [enquiries, parentLink, demoSessions] = await Promise.all([
       prisma.enquiry.findMany({
         where: {
+          NOT:{type:{startsWith:"grievance_",mode:"insensitive"}},
           OR: [
             ...(user.email ? [{ email: user.email }] : []),
             ...(user.phone ? [{ phone: user.phone }] : [])
@@ -617,33 +592,6 @@ export class AdminService {
         orderBy: { createdAt: 'desc' }
       })
     ]);
-
-    // Calculate HerNext chapter progress across user's learner profile(s)
-    const primaryLearner = learners[0] || null;
-    const completedLessonSet = new Set<string>(primaryLearner?.completedLessons || []);
-    if (primaryLearner) {
-      for (const lp of primaryLearner.lessonProgress) {
-        if (lp.completedAt) completedLessonSet.add(lp.lessonId);
-      }
-    }
-
-    const journeysWithProgress = chapters.map(ch => {
-      const totalLessons = ch.lessons.length;
-      const completedCount = ch.lessons.filter(l => completedLessonSet.has(l.id)).length;
-      const progressPercentage = totalLessons > 0
-        ? Math.min(100, Math.round((completedCount / totalLessons) * 100))
-        : 0;
-
-      return {
-        id: ch.id,
-        title: ch.worldName,
-        description: ch.theme,
-        thumbnailUrl: null,
-        totalEpisodes: totalLessons,
-        completedEpisodesCount: completedCount,
-        progressPercentage
-      };
-    });
 
     let linkedUser = null;
     if (parentLink) {
@@ -734,19 +682,9 @@ export class AdminService {
       scheduledSessions: user.scheduledSessions,
       expertSessions,
       orders: user.orders,
-      journeys: journeysWithProgress,
+      journeys: [],
       enquiries,
-      learners: learners.map(l => ({
-        id: l.id,
-        name: l.name,
-        age: l.age,
-        periodStatus: l.periodStatus,
-        flowersCount: l.flowersCount,
-        petalsCount: l.petalsCount,
-        streakDays: l.streakDays,
-        worries: l.worries,
-        createdAt: l.createdAt
-      })),
+      learners: [],
       linkedUser: null, // Family link feature discontinued; daughters are managed as LearnerProfiles
       linkedEnrollments,
       demoSessions
@@ -1520,152 +1458,24 @@ export class AdminService {
   }
 
   static async convertToCod(orderId: string) {
-    const order = await prisma.order.findUnique({ where: { id: orderId } });
-    if (!order) throw new Error("Order not found");
-    if (order.paymentStatus === 'COMPLETED') throw new Error("Order is already paid");
-
-    return prisma.order.update({
-      where: { id: orderId },
-      data: {
-        paymentMethod: 'COD',
-        paymentStatus: 'PENDING',
-        orderStatus: 'PLACED'
-      }
-    });
+    const order = await prisma.order.findUnique({where:{id:orderId}});
+    if (!order) throw new AppError("Order not found.",404);
+    if (order.paymentMethod === "COD") return order;
+    throw new AppError("Reconcile the original payment before creating a separate COD order.",409);
   }
 
   static async verifyManualPayment(orderId: string, transactionId: string) {
-    const order = await prisma.order.findUnique({
-      where: { id: orderId },
-      include: { items: { include: { product: true } } }
-    });
-
-    if (!order) throw new AppError("Order not found", 404);
-    if (order.paymentStatus === 'COMPLETED') throw new AppError("Order is already paid", 400);
-
-    const isPaypalOrder = !!order.paypalOrderId || order.country === 'US' || order.country === 'UK' || order.country === 'GB' || order.currency === 'USD' || order.currency === 'GBP';
-    const isRazorpayTxn = transactionId.startsWith('pay_');
-
-    if (isPaypalOrder && !isRazorpayTxn) {
-      const pOrderId = order.paypalOrderId || transactionId;
-      try {
-        const completedOrder = await ShopService.capturePaypalOrder(pOrderId);
-        return completedOrder;
-      } catch (paypalErr: any) {
-        logger.warn({ paypalErr: paypalErr.message, orderId }, "[ADMIN] PayPal capture failed, updating to completed directly");
-        return await prisma.order.update({
-          where: { id: orderId },
-          data: {
-            paymentStatus: 'COMPLETED',
-            paymentMethod: 'ONLINE',
-            paypalCaptureId: transactionId,
-            orderStatus: 'PLACED'
-          }
-        });
-      }
+    const order = await prisma.order.findUnique({where:{id:orderId},
+      select:{razorpayOrderId:true,paypalOrderId:true,paymentMethod:true}});
+    if (!order) throw new AppError("Order not found.",404);
+    if (order.paypalOrderId || !order.razorpayOrderId || order.paymentMethod !== "ONLINE") {
+      throw new AppError("Use the corresponding settlement reconciliation workflow.",409);
     }
-
-    try {
-      const payment = await razorpay.payments.fetch(transactionId);
-
-      // Security Check 1: Ensure payment ID is not already used by another order
-      const existingOrderWithPayment = await prisma.order.findFirst({
-        where: { razorpayPaymentId: transactionId }
-      });
-
-      if (existingOrderWithPayment && existingOrderWithPayment.id !== orderId) {
-        throw new AppError("Security Error: This payment ID is already associated with another order.", 400);
-      }
-
-      // Security Check 2: Ensure payment belongs to the correct Razorpay order (if applicable)
-      if (order.razorpayOrderId && payment.order_id && payment.order_id !== order.razorpayOrderId) {
-        throw new AppError("Security Error: This payment ID belongs to a different Razorpay order.", 400);
-      }
-
-      if (payment.status !== 'captured') {
-        throw new AppError(`Payment is not captured. Current status: ${payment.status}`, 400);
-      }
-
-      const expectedAmount = Math.round(order.totalAmount * 100);
-      if (Number(payment.amount) < expectedAmount) {
-        throw new AppError(`Payment amount mismatch. Expected at least ₹${order.totalAmount}, but got ₹${(Number(payment.amount) / 100).toFixed(2)}`, 400);
-      }
-
-      let userId = order.userId;
-      if (!userId && order.guestPhone) {
-        const normalized = normalizePhone(order.guestPhone);
-        let user = await prisma.user.findUnique({ where: { phone: normalized } });
-        if (!user) {
-          user = await prisma.user.create({
-            data: {
-              phone: normalized,
-              accountStatus: "PENDING_SETUP",
-              onboardingStep: 1,
-              role: "PARENT",
-              profile: {
-                create: {
-                  displayName: order.guestName || "Parent",
-                  totalPoints: 0,
-                }
-              }
-            }
-          });
-        }
-        userId = user.id;
-      }
-
-      const updatedOrder = await prisma.order.update({
-        where: { id: orderId },
-        data: {
-          paymentStatus: 'COMPLETED',
-          paymentMethod: 'ONLINE',
-          razorpayPaymentId: transactionId,
-          userId: userId || undefined,
-        },
-      });
-
-      if (userId) {
-        for (const item of order.items) {
-          const book = item.product as any;
-          if (!book) continue;
-          const isProg = book.id.endsWith("-private") || book.id.endsWith("-group");
-          if (isProg) {
-            const programTitle = book.id.split("-")[0].toUpperCase();
-            const program = await prisma.program.findFirst({
-              where: { title: { equals: programTitle, mode: "insensitive" } }
-            });
-            if (program) {
-              const type = (item.product as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
-              const existingEnrollment = await prisma.programEnrollment.findUnique({
-                where: {
-                  userId_programId: { userId, programId: program.id }
-                }
-              });
-              if (!existingEnrollment) {
-                await prisma.programEnrollment.create({
-                  data: {
-                    userId,
-                    programId: program.id,
-                    pricePaid: item.price,
-                    status: "ACTIVE",
-                    guestName: order.guestName,
-                    guestEmail: order.guestEmail,
-                  }
-                });
-              }
-            }
-          }
-        }
-      }
-
-      return updatedOrder;
-    } catch (error: any) {
-      if (error instanceof AppError) throw error;
-      throw new AppError(`Razorpay Verification Failed: ${error.message || 'Invalid Transaction ID'}`, 400);
-    }
+    const result = await ShopService.confirmCapture(order.razorpayOrderId,transactionId);
+    if (result.paymentStatus !== "COMPLETED") throw new AppError("Payment capture is still pending.",409);
+    return prisma.order.findUniqueOrThrow({where:{id:orderId}});
   }
 
-  // Book Management
   static async getBooks() {
     const books = await prisma.product.findMany({
       where: {
@@ -1894,6 +1704,7 @@ export class AdminService {
   // Enquiry Management
   static async getEnquiries() {
     return prisma.enquiry.findMany({
+      where:{NOT:{type:{startsWith:"grievance_",mode:"insensitive"}}},
       orderBy: { createdAt: "desc" }
     });
   }
@@ -1916,14 +1727,14 @@ export class AdminService {
   }
 
   static async getEnquiryById(id: string) {
-    return prisma.enquiry.findUnique({
-      where: { id }
+    return prisma.enquiry.findFirst({
+      where: { id,NOT:{type:{startsWith:"grievance_",mode:"insensitive"}} }
     });
   }
 
   static async updateEnquiry(id: string, data: { status?: string; followUpAt?: string | null }) {
     return prisma.enquiry.update({
-      where: { id },
+      where: { id,NOT:{type:{startsWith:"grievance_",mode:"insensitive"}} },
       data: {
         status: data.status,
         followUpAt: data.followUpAt === undefined
@@ -2091,7 +1902,7 @@ export class AdminService {
       const { SessionNotificationService } = await import("../programs/session-notification.service.js");
       await SessionNotificationService.notifySessionScheduled(updated.id, "scheduled");
     } catch (err) {
-      console.error("Failed to send notifications for session meet link update:", err);
+      console.error("Failed to send notifications for session meet link update");
     }
 
     return updated;
@@ -2121,7 +1932,7 @@ export class AdminService {
       const { notifyProgramSessionEvent } = await import("../expert/expert.service.js");
       await notifyProgramSessionEvent(updated.id, "rescheduled");
     } catch (err) {
-      console.error("Failed to send notifications for admin rescheduled session:", err);
+      console.error("Failed to send notifications for admin rescheduled session");
     }
 
     return updated;

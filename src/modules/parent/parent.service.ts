@@ -1,3 +1,6 @@
+import { AppError } from "../../common/middleware/errorHandler.js";
+import { authenticSignature, matchesCapture } from "../shop/payment-integrity.js";
+import { progressReport } from "./progress-report.js";
 import { prisma } from "../../db/client.js";
 import { normalizePhone } from "../../common/utils/phone.js";
 import Razorpay from "razorpay";
@@ -16,60 +19,6 @@ export class ParentService {
     throw new Error("Family link is no longer supported. Daughters are now managed directly as Learner Profiles under your parent account.");
   }
 
-  static async calculateWellnessScore(teenId: string): Promise<number> {
-    try {
-      const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
-
-      // 1. Progress score (up to 30 points)
-      const progressCount = await prisma.learnerLessonProgress.count({
-        where: { learner: { parentId: teenId }, completedAt: { not: null } }
-      });
-      const progressScore = Math.min(Math.round((progressCount / 10) * 30), 30);
-
-      // 2. Session / support score (up to 30 points)
-      const totalSessions = await prisma.expertSessionSchedule.count({
-        where: { userId: teenId }
-      });
-      const completedSessions = await prisma.expertSessionSchedule.count({
-        where: { userId: teenId, status: "COMPLETED" }
-      });
-      let sessionScore = 20; // base score for engagement
-      if (totalSessions > 0) {
-        sessionScore = Math.round((completedSessions / totalSessions) * 30);
-      }
-
-      // 3. Tracking score (up to 25 points)
-      const cycleLogsCount = await prisma.cycleLog.count({
-        where: {
-          userId: teenId,
-          date: { gte: thirtyDaysAgo }
-        }
-      });
-      const trackingScore = Math.min(Math.round((cycleLogsCount / 15) * 25), 25);
-
-      // 4. Community/Connect score (up to 15 points)
-      const [joinedCircles, posts, replies] = await Promise.all([
-        prisma.communityCircle.count({
-          where: { members: { some: { id: teenId } } }
-        }),
-        prisma.communityPost.count({
-          where: { authorId: teenId }
-        }),
-        prisma.communityReply.count({
-          where: { authorId: teenId }
-        })
-      ]);
-      const communityScore = Math.min((joinedCircles + posts + replies) * 5, 15);
-
-      const totalScore = progressScore + sessionScore + trackingScore + communityScore;
-      // Default minimum wellness score of 50 to make it look positive
-      return Math.max(50, Math.min(totalScore, 100));
-    } catch (err) {
-      console.error('Failed to calculate wellness score:', err);
-      return 75; // default fallback
-    }
-  }
-
   static async getLinks(_userId: string) {
     return [];
   }
@@ -86,51 +35,24 @@ export class ParentService {
     // 1. Find daughter profile directly under parent
     const learner = await prisma.learnerProfile.findFirst({
       where: { parentId: userId },
-      orderBy: { createdAt: "asc" }
+      orderBy: { createdAt: "asc" },
+      select: { id: true, name: true },
     });
 
-    // Fallback: check legacy parentLink if learner profile not yet created
-    const link = !learner ? await prisma.parentLink.findFirst({
-      where: {
-        parentId: userId,
-        status: "LINKED"
-      },
-      include: {
-        teen: {
-          include: {
-            profile: true
-          }
-        }
-      }
-    }) : null;
-
-    if (!learner && (!link || !link.teenId)) {
-      return { isLinked: false };
-    }
-
-    const teenId = link?.teenId;
-    const daughterName = learner?.name || link?.teen?.profile?.displayName || link?.teen?.username || "Daughter";
-
-    const learnerWhere = learner
-      ? { learnerId: learner.id }
-      : (teenId ? { learner: { parentId: teenId } } : { learner: { parentId: userId } });
+    if (!learner) return {isLinked:false};
+    const daughterName = learner.name;
+    const learnerWhere = {learnerId:learner.id};
 
     // 2. Active Course Chapter (latest LearnerLessonProgress)
     const activeProgress = await prisma.learnerLessonProgress.findFirst({
-      where: learnerWhere,
+      where: { ...learnerWhere, completedAt: { not: null } },
       orderBy: { updatedAt: "desc" },
-      include: {
-        lesson: {
-          include: {
-            chapter: true
-          }
-        }
-      }
+      select: { learnerId: true, lesson: { select: { chapterId: true, chapter: { select: { worldName: true } } } } }
     });
 
     let activeJourney = null;
-    if (activeProgress && (activeProgress as any).lesson && (activeProgress as any).lesson.chapter) {
-      const lesson = (activeProgress as any).lesson;
+    if (activeProgress?.lesson.chapter) {
+      const lesson = activeProgress.lesson;
       const chapterId = lesson.chapterId;
       const totalLessons = await prisma.courseLesson.count({ where: { chapterId } });
       const completedCount = await prisma.learnerLessonProgress.count({
@@ -149,486 +71,11 @@ export class ParentService {
       };
     }
 
-    // 3. Mood Trend
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    
-    const recentLogs = await prisma.cycleLog.findMany({
-      where: {
-        userId: teenId || userId,
-        date: { gte: thirtyDaysAgo }
-      },
-      orderBy: { date: "asc" },
-      select: { date: true, moodPrimary: true }
-    });
-
-    // 4. Next Expert Session
-    const nextSession = await prisma.expertSessionSchedule.findFirst({
-      where: {
-        userId: { in: teenId ? [userId, teenId] : [userId] },
-        scheduledAt: { gte: new Date() },
-        status: { in: ["SCHEDULED", "RESCHEDULED"] }
-      },
-      orderBy: { scheduledAt: "asc" }
-    });
-
-    // 5. Program Enrollments
-    const enrollments = await prisma.programEnrollment.findMany({
-      where: {
-        userId: { in: teenId ? [userId, teenId] : [userId] },
-        status: "ACTIVE",
-        program: { isActive: true }
-      },
-      include: {
-        program: { select: { title: true } }
-      }
-    });
-    
-    // De-duplicate programs by title
-    const programTitles = [...new Set(enrollments.map(e => e.program.title))];
-
-    return {
-      isLinked: true,
-      daughterName,
-      learnerId: learner?.id || null,
-      learnerAge: learner?.age || null,
-      flowersCount: learner?.flowersCount || 0,
-      petalsCount: learner?.petalsCount || 0,
-      streakDays: learner?.streakDays || 0,
-      activeJourney,
-      moodTrend: recentLogs,
-      nextExpertSession: nextSession ? nextSession.scheduledAt : null,
-      nextExpertSessionStatus: nextSession ? nextSession.status : null,
-      programs: programTitles
-    };
+    return { isLinked: true, daughterName, learnerId: learner?.id ?? null, activeJourney };
   }
 
-  static async getDaughterReport(parentId: string, teenIdOrLearnerId: string) {
-    // 1. Try finding learner profile directly under parent
-    let learner = await prisma.learnerProfile.findFirst({
-      where: {
-        parentId,
-        OR: [{ id: teenIdOrLearnerId }, { parentId }]
-      }
-    });
-
-    // 2. Fallback to legacy parentLink if learner profile not yet created
-    const link = !learner ? await prisma.parentLink.findFirst({
-      where: {
-        parentId,
-        teenId: teenIdOrLearnerId,
-        status: "LINKED"
-      },
-      include: {
-        teen: {
-          include: {
-            profile: true,
-            avatar: true
-          }
-        }
-      }
-    }) : null;
-
-    if (!learner && (!link || !link.teen)) {
-      throw new Error("Unauthorized or no daughter profile found");
-    }
-
-    const teen = link?.teen;
-    const teenId = teen?.id;
-    const displayName = learner?.name || teen?.profile?.displayName || teen?.username || "Daughter";
-    const avatarUrl = teen?.profile?.avatarUrl || null;
-    const phone = teen?.phone || null;
-
-    // 1. Fetch all detailed metrics in parallel
-    const [
-      cycleProfile,
-      recentCycleLogs,
-      lessonProgresses,
-      courseJournalEntries,
-      enrollments,
-      expertSessions,
-      wellnessScore,
-      journalEntries,
-      recentCrisisAlert
-    ] = await Promise.all([
-      teenId ? prisma.cycleProfile.findUnique({ where: { userId: teenId } }) : null,
-      teenId ? prisma.cycleLog.findMany({
-        where: { userId: teenId },
-        orderBy: { date: "desc" },
-        take: 30
-      }) : [],
-      prisma.learnerLessonProgress.findMany({
-        where: learner
-          ? { learnerId: learner.id }
-          : { learner: { parentId: teenId } },
-        include: {
-          lesson: {
-            include: { chapter: true }
-          },
-          learner: { select: { petalsCount: true } }
-        },
-        orderBy: { updatedAt: "desc" }
-      }),
-      prisma.learnerJournalEntry.findMany({
-        where: learner
-          ? { learnerId: learner.id }
-          : { learner: { parentId: teenId } },
-        orderBy: { createdAt: "desc" },
-        take: 10
-      }),
-      prisma.programEnrollment.findMany({
-        where: {
-          userId: { in: teenId ? [teenId, parentId] : [parentId] },
-          status: "ACTIVE",
-          program: { isActive: true }
-        },
-        include: { program: true }
-      }),
-      prisma.expertSessionSchedule.findMany({
-        where: { userId: { in: teenId ? [teenId, parentId] : [parentId] } },
-        include: { expert: { include: { profile: true } } },
-        orderBy: { scheduledAt: "desc" },
-        take: 10
-      }),
-      teenId ? this.calculateWellnessScore(teenId) : 80,
-      teenId ? prisma.journalEntry.findMany({
-        where: { userId: teenId },
-        orderBy: { createdAt: "desc" },
-        take: 5
-      }) : [],
-      prisma.notificationHistory.findFirst({
-        where: {
-          userId: parentId,
-          type: "CRISIS_ALERT",
-          sentAt: { gte: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) }
-        },
-        orderBy: { sentAt: "desc" }
-      })
-    ]);
-
-    // 2. Inactivity calculation across sections
-    const now = new Date();
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    const firstLog = recentCycleLogs[0];
-    let trackerDaysInactive = 5;
-    if (firstLog && firstLog.date) {
-      const diffMs = now.getTime() - new Date(firstLog.date).getTime();
-      trackerDaysInactive = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-    }
-
-    const firstProgress = lessonProgresses[0];
-    let journeyDaysInactive = 5;
-    if (firstProgress && firstProgress.updatedAt) {
-      const diffMs = now.getTime() - new Date(firstProgress.updatedAt).getTime();
-      journeyDaysInactive = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-    }
-
-    const firstGigi = courseJournalEntries[0];
-    let journalDaysInactive = 5;
-    if (firstGigi && firstGigi.createdAt) {
-      const diffMs = now.getTime() - new Date(firstGigi.createdAt).getTime();
-      journalDaysInactive = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-    }
-
-    const firstSession = expertSessions.find(s => s.status === "COMPLETED");
-    let sessionDaysInactive: number | null = null;
-    if (firstSession && firstSession.scheduledAt) {
-      const diffMs = now.getTime() - new Date(firstSession.scheduledAt).getTime();
-      sessionDaysInactive = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-    }
-
-    const activityDates: Date[] = [];
-    if (firstLog && firstLog.date) activityDates.push(new Date(firstLog.date));
-    if (firstProgress && firstProgress.updatedAt) activityDates.push(new Date(firstProgress.updatedAt));
-    if (firstGigi && firstGigi.createdAt) activityDates.push(new Date(firstGigi.createdAt));
-    if (journalEntries[0]?.createdAt) activityDates.push(new Date(journalEntries[0].createdAt));
-
-    let lastActiveAt: Date | null = null;
-    let daysInactive = 0;
-    if (activityDates.length > 0) {
-      activityDates.sort((a, b) => b.getTime() - a.getTime());
-      const latest = activityDates[0];
-      if (latest) {
-        lastActiveAt = latest;
-        const diffMs = now.getTime() - latest.getTime();
-        daysInactive = Math.max(0, Math.floor(diffMs / (1000 * 60 * 60 * 24)));
-      }
-    } else {
-      daysInactive = 5; // Default if never logged
-    }
-
-    const isInactiveWarning = daysInactive >= 2;
-    let activityStatusText = "Active today";
-    if (daysInactive === 1) activityStatusText = "Active yesterday";
-    else if (daysInactive >= 2) activityStatusText = `Inactive for ${daysInactive} days`;
-
-    // Today's Live Activity
-    const loggedTrackerToday = recentCycleLogs.some(l => new Date(l.date) >= todayStart);
-    const completedLearningToday = lessonProgresses.some(p => new Date(p.updatedAt) >= todayStart && p.completedAt !== null);
-    const checkinCompletedToday = courseJournalEntries.some(g => new Date(g.createdAt) >= todayStart) || journalEntries.some(j => new Date(j.createdAt) >= todayStart);
-
-    const todayActivity = {
-      loggedTrackerToday,
-      completedLearningToday,
-      checkinCompletedToday,
-      hasAnyActivityToday: loggedTrackerToday || completedLearningToday || checkinCompletedToday
-    };
-
-    // 3. Menstrual & Cycle Data (with period countdown, late period detection, and AI insight)
-    let daysUntilNextPeriod: number | null = null;
-    let isPeriodLate = false;
-    let daysLate = 0;
-
-    let expectedPeriodStart: Date | null = null;
-    if (cycleProfile?.predictedNextStart) {
-      expectedPeriodStart = new Date(cycleProfile.predictedNextStart);
-    } else if (cycleProfile?.lastPeriodStart) {
-      const avgLen = cycleProfile.avgCycleLength || 28;
-      expectedPeriodStart = new Date(new Date(cycleProfile.lastPeriodStart).getTime() + avgLen * 24 * 60 * 60 * 1000);
-    }
-
-    if (expectedPeriodStart) {
-      const diffMs = expectedPeriodStart.getTime() - now.getTime();
-      const diffDays = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
-      if (diffDays < 0) {
-        isPeriodLate = true;
-        daysLate = Math.abs(diffDays);
-        daysUntilNextPeriod = 0;
-      } else {
-        isPeriodLate = false;
-        daysLate = 0;
-        daysUntilNextPeriod = diffDays;
-      }
-    }
-
-    const phase = (cycleProfile?.currentPhase || "watching_waiting").toLowerCase();
-    let aiCycleInsight = "She is in a steady cycle phase. Tracking consistently ensures accurate forecasts.";
-    if (isPeriodLate) {
-      aiCycleInsight = `Her period is approximately ${daysLate} ${daysLate === 1 ? 'day' : 'days'} late based on previous cycle patterns. In teenage years, occasional cycle delays due to exams, growth, stress, or mild fatigue are normal. Encourage her to log if her period started.`;
-    } else if (phase.includes("menstrual") || phase.includes("period")) {
-      aiCycleInsight = "Her period is active right now. Rest, hydration, and warmth are recommended.";
-    } else if (phase.includes("luteal") || phase.includes("pms")) {
-      if (daysUntilNextPeriod !== null && daysUntilNextPeriod > 0) {
-        aiCycleInsight = `Her period is predicted in approximately ${daysUntilNextPeriod} days. Pre-menstrual mood changes or mild cramps may appear.`;
-      } else if (daysUntilNextPeriod === 0) {
-        aiCycleInsight = "Her period is expected today or within the next 24 hours. Keep supplies and comfort items accessible.";
-      } else {
-        aiCycleInsight = "She is in her Luteal phase. Mood sensitivity or energy shifts are typical.";
-      }
-    } else if (phase.includes("ovulation")) {
-      aiCycleInsight = "Mid-cycle ovulation phase. Confidence, social energy, and focus are usually at peak.";
-    } else if (phase.includes("follicular")) {
-      aiCycleInsight = "Post-period follicular renewal. Estrogen is rising, supporting high stamina and creativity.";
-    }
-
-    let trackerStatusMessage = "Logged today in period tracker ✅";
-    if (trackerDaysInactive === 1) {
-      trackerStatusMessage = "Not logged today (last log yesterday)";
-    } else if (trackerDaysInactive >= 2) {
-      trackerStatusMessage = `Not logged in period tracker for ${trackerDaysInactive} days ⚠️`;
-    } else if (recentCycleLogs.length === 0) {
-      trackerStatusMessage = "No cycle or period logs recorded yet ⚠️";
-    }
-
-    const cycleData = {
-      trackerMode: cycleProfile?.trackerMode || "watching_waiting",
-      currentPhase: cycleProfile?.currentPhase || "waiting",
-      currentCycleDay: cycleProfile?.currentCycleDay || null,
-      lastPeriodStart: cycleProfile?.lastPeriodStart || null,
-      predictedNextStart: cycleProfile?.predictedNextStart || expectedPeriodStart || null,
-      predictedNextEnd: cycleProfile?.predictedNextEnd || null,
-      daysUntilNextPeriod,
-      isPeriodLate,
-      daysLate,
-      avgCycleLength: cycleProfile?.avgCycleLength || 28,
-      avgPeriodDuration: cycleProfile?.avgPeriodDuration || 5,
-      currentLogStreak: cycleProfile?.currentLogStreak || 0,
-      daysInactive: trackerDaysInactive,
-      trackerStatusMessage,
-      aiCycleInsight,
-      recentLogs: recentCycleLogs.slice(0, 7).map(log => ({
-        date: log.date,
-        flow: log.flow,
-        moodPrimary: log.moodPrimary,
-        symptoms: log.symptoms,
-        crampIntensity: log.crampIntensity,
-        energyLevel: log.energyLevel,
-        sleepHours: log.sleepHours
-      }))
-    };
-
-    // 4. Learning Course Data
-    const completedNodesCount = lessonProgresses.filter(p => p.completedAt !== null).length;
-    const todayNodesCount = lessonProgresses.filter(p => new Date(p.updatedAt) >= todayStart && p.completedAt !== null).length;
-    const totalXpEarned = lessonProgresses[0]?.learner?.petalsCount || 0;
-    const totalCoinsEarned = 0;
-
-    const activeProgress = lessonProgresses[0];
-    let activeJourneyTitle = "HerNext Course";
-    let activeEpisodeTitle = null;
-    if (activeProgress && activeProgress.lesson) {
-      activeEpisodeTitle = activeProgress.lesson.title;
-      if (activeProgress.lesson.chapter) {
-        activeJourneyTitle = activeProgress.lesson.chapter.worldName;
-      }
-    }
-
-    const journeyData = {
-      activeJourneyTitle,
-      activeEpisodeTitle,
-      completedNodesCount,
-      todayNodesCount,
-      totalXpEarned,
-      totalCoinsEarned,
-      daysInactive: journeyDaysInactive,
-      lastNodeCompletedAt: activeProgress?.updatedAt || null
-    };
-
-    // 5. Course / Programs & Sessions
-    const uniquePrograms = Array.from(new Set(enrollments.map(e => e.program.title)));
-    const upcomingSessions = expertSessions.filter(s => new Date(s.scheduledAt) >= new Date() && (s.status === "SCHEDULED" || s.status === "RESCHEDULED"));
-    const completedSessionsCount = expertSessions.filter(s => s.status === "COMPLETED").length;
-    const nextSession = upcomingSessions.length > 0 ? upcomingSessions[0] : null;
-
-    const programData = {
-      enrolledPrograms: uniquePrograms,
-      totalCompletedSessions: completedSessionsCount,
-      daysInactive: sessionDaysInactive,
-      nextSession: nextSession ? {
-        scheduledAt: nextSession.scheduledAt,
-        status: nextSession.status,
-        expertName: nextSession.expert?.profile?.displayName || nextSession.expert?.username || "Infano Specialist"
-      } : null
-    };
-
-    // 6. Mood Breakdown & Trends (Last 30 days)
-    const moodCounts: Record<string, number> = {};
-    let totalMoodLogs = 0;
-    for (const log of recentCycleLogs) {
-      if (log.moodPrimary) {
-        const mood = log.moodPrimary.toLowerCase();
-        moodCounts[mood] = (moodCounts[mood] || 0) + 1;
-        totalMoodLogs++;
-      }
-    }
-
-    let topMood = "Balanced";
-    let maxCount = 0;
-    for (const [m, count] of Object.entries(moodCounts)) {
-      if (count > maxCount) {
-        maxCount = count;
-        topMood = m;
-      }
-    }
-
-    let aiMoodInsight = "Her mood has been stable with regular check-ins.";
-    if (totalMoodLogs > 0) {
-      if (topMood === "happy" || topMood === "great") {
-        aiMoodInsight = `Predominantly joyful and upbeat over the past ${totalMoodLogs} logs (${Math.round((maxCount / totalMoodLogs) * 100)}% Happy).`;
-      } else if (topMood === "calm" || topMood === "relaxed") {
-        aiMoodInsight = `Maintaining a calm, grounded emotional state across recent days.`;
-      } else if (topMood === "tired" || topMood === "exhausted") {
-        aiMoodInsight = `Frequent fatigue or lower energy noted. Ensure balanced sleep and light physical recovery.`;
-      } else if (topMood === "anxious" || topMood === "sad" || topMood === "irritable") {
-        aiMoodInsight = `Elevated sensitivity or stress reported recently. Warm, low-pressure conversations are suggested.`;
-      }
-    }
-
-    const moodData = {
-      moodCounts,
-      totalMoodLogs,
-      topMood,
-      aiMoodInsight,
-      recentTimeline: recentCycleLogs.slice(0, 14).map(l => ({
-        date: l.date,
-        mood: l.moodPrimary,
-        symptoms: l.symptoms,
-        energy: l.energyLevel
-      }))
-    };
-
-    // 7. Recent Reflections / Journal Entries (teen privacy-safe summary metadata)
-    const reflections = courseJournalEntries.slice(0, 5).map(entry => ({
-      id: entry.id,
-      promptText: entry.lessonId ? `Lesson ${entry.lessonId} Reflection` : "Journal Reflection",
-      entryText: entry.prompt ? `${entry.prompt} (Private entry saved)` : "Private reflection saved",
-      createdAt: entry.createdAt
-    }));
-
-    // 8. Weekly Summary Card Synthesis
-    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-    const logsThisWeek = recentCycleLogs.filter(l => new Date(l.date) >= sevenDaysAgo);
-    const activeNodesThisWeek = lessonProgresses.filter(p => new Date(p.updatedAt) >= sevenDaysAgo && p.completedAt !== null);
-
-    let weeklyGrade = "Balanced";
-    if (wellnessScore >= 80) weeklyGrade = "Thriving";
-    else if (wellnessScore < 60) weeklyGrade = "Needs Care";
-
-    const highlights: string[] = [];
-    if (logsThisWeek.length > 0) {
-      highlights.push(`Logged health & mood on ${logsThisWeek.length} of the last 7 days`);
-    } else {
-      highlights.push(`No health logs recorded this week`);
-    }
-
-    if (activeNodesThisWeek.length > 0) {
-      highlights.push(`Completed ${activeNodesThisWeek.length} learning modules`);
-    }
-
-    if (nextSession) {
-      highlights.push(`Upcoming expert session scheduled for ${new Date(nextSession.scheduledAt).toLocaleDateString("en-US", { month: "short", day: "numeric" })}`);
-    } else if (completedSessionsCount > 0) {
-      highlights.push(`Completed ${completedSessionsCount} guidance sessions to date`);
-    }
-
-    // Actionable Parenting Tip based on current phase and mood
-    let parentTip = "Offer a listening ear and gentle encouragement this week to support her routines.";
-    const currentPhaseLower = (cycleProfile?.currentPhase || "").toLowerCase();
-    if (isPeriodLate) {
-      parentTip = `Her period is currently ${daysLate} ${daysLate === 1 ? 'day' : 'days'} late. Stress or school fatigue can delay teen cycles. Keep a warm, supportive atmosphere and remind her to track symptoms.`;
-    } else if (currentPhaseLower.includes("luteal") || currentPhaseLower.includes("pms")) {
-      parentTip = "She may experience mood fluctuations or lower energy. Warm teas, low-pressure conversations, and rest will support her well.";
-    } else if (currentPhaseLower.includes("menstrual") || currentPhaseLower.includes("period")) {
-      parentTip = "Her body is recharging. Hydration, balanced warm meals, and plenty of rest are especially helpful right now.";
-    } else if (currentPhaseLower.includes("follicular") || currentPhaseLower.includes("ovulation")) {
-      parentTip = "Energy and confidence are typically elevated. This is a great time to encourage new goals, hobbies, and family activities.";
-    }
-
-    const weeklySummary = {
-      weeklyGrade,
-      activeDaysThisWeek: logsThisWeek.length,
-      wellnessScore,
-      highlights,
-      parentTip,
-      generatedAt: new Date()
-    };
-
-    return {
-      teenId,
-      displayName,
-      avatarUrl,
-      phone,
-      wellnessScore,
-      activityStatus: {
-        daysInactive,
-        isInactiveWarning,
-        statusText: activityStatusText,
-        lastActiveAt
-      },
-      todayActivity,
-      cycleData,
-      journeyData,
-      programData,
-      moodData,
-      reflections,
-      weeklySummary,
-      recentCrisisAlert: recentCrisisAlert ? {
-        title: recentCrisisAlert.title,
-        body: recentCrisisAlert.body,
-        sentAt: recentCrisisAlert.sentAt
-      } : null
-    };
+  static async getDaughterReport(parentId: string, subjectId: string) {
+    return progressReport(prisma, parentId, subjectId);
   }
 
   // --- Expert Session Methods ---
@@ -735,7 +182,7 @@ export class ParentService {
 
     const basePrice = expert.profile?.consultationPrice || 500;
     const resolvedCurrency = (currency || "INR").toUpperCase();
-    let finalPrice = amount;
+    let finalPrice: number | undefined;
     if (!finalPrice) {
       if (resolvedCurrency === "USD") {
         finalPrice = Math.round((basePrice / 83) * 100) / 100;
@@ -754,6 +201,8 @@ export class ParentService {
         product_type: "expert_consultation",
         rbi_purpose_code: "P1006",
         expert_id: expertId,
+        account_id: userId,
+        slot: new Date(scheduledAt).toISOString(),
       }
     };
     
@@ -778,17 +227,18 @@ export class ParentService {
     expertId: string,
     scheduledAt: Date
   }) {
-    if (env.RAZORPAY_KEY_SECRET) {
-      const body = data.razorpayOrderId + "|" + data.razorpayPaymentId;
-      const expectedSignature = crypto
-        .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
-        .update(body)
-        .digest("hex");
-
-      if (expectedSignature !== data.razorpaySignature) {
-        throw new Error("Payment verification failed: Invalid signature");
-      }
+    if (!authenticSignature(env.RAZORPAY_KEY_SECRET,data.razorpayOrderId + "|" + data.razorpayPaymentId,data.razorpaySignature)) {
+      throw new AppError("Invalid payment signature.",401);
     }
+    const paymentOrder = await razorpay.orders.fetch(data.razorpayOrderId);
+    const notes = paymentOrder.notes;
+    if (notes?.product_type !== "expert_consultation" || notes?.account_id !== userId ||
+        notes?.expert_id !== data.expertId || notes?.slot !== new Date(data.scheduledAt).toISOString()) {
+      throw new AppError("Payment does not match the booking.",409);
+    }
+    const payment = await razorpay.payments.fetch(data.razorpayPaymentId);
+    if (!matchesCapture(payment,{orderId:data.razorpayOrderId,paymentId:data.razorpayPaymentId,
+      amount:Number(paymentOrder.amount),currency:paymentOrder.currency})) throw new AppError("Payment capture could not be confirmed.",409);
 
     // Determine teenId if the user is a parent booking for teen
     const parentBookingLink = await prisma.parentLink.findFirst({
@@ -813,9 +263,13 @@ export class ParentService {
       where: { id: data.expertId },
       include: { profile: true }
     });
-    const price = expert?.profile?.consultationPrice || 500;
+    const price = Number(paymentOrder.amount)/100;
 
-    const schedule = await prisma.expertSessionSchedule.create({
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT true FROM (SELECT pg_advisory_xact_lock(hashtext(${data.razorpayOrderId}))) AS lock_row`;
+      const existing = await tx.expertSessionSchedule.findFirst({where:{razorpayOrderId:data.razorpayOrderId}});
+      if (existing) return {schedule:existing, created:false};
+      const schedule = await tx.expertSessionSchedule.create({
       data: {
         userId: targetUserId,
         expertId: data.expertId,
@@ -825,7 +279,11 @@ export class ParentService {
         razorpayOrderId: data.razorpayOrderId,
         amount: price
       }
+      });
+      return {schedule,created:true};
     });
+    const {schedule} = result;
+    if (!result.created) return schedule;
 
     try {
       const expertName = expert?.profile?.displayName || expert?.username || "Expert";
@@ -861,7 +319,7 @@ export class ParentService {
             data: { notificationType: "sessionScheduled", sessionId: schedule.id }
           });
         } catch (err) {
-          console.error("Failed to send push notification to user for scheduled session:", err);
+          console.error("Failed to send push notification to user for scheduled session");
         }
       }
 
@@ -894,7 +352,7 @@ export class ParentService {
                 data: { notificationType: "sessionScheduled", sessionId: schedule.id }
               });
             } catch (err) {
-              console.error("Failed to send push notification to partner for scheduled session:", err);
+              console.error("Failed to send push notification to partner for scheduled session");
             }
           }
         }
@@ -924,11 +382,11 @@ export class ParentService {
             data: { notificationType: "sessionScheduled", sessionId: schedule.id }
           });
         } catch (err) {
-          console.error("Failed to send push notification to expert for scheduled session:", err);
+          console.error("Failed to send push notification to expert for scheduled session");
         }
       }
     } catch (err) {
-      console.error("Failed to send notifications for scheduled session:", err);
+      console.error("Failed to send notifications for scheduled session");
     }
 
     return schedule;
@@ -973,7 +431,6 @@ export class ParentService {
     });
 
     // Notify Expert (simulated via log — no NotificationHistory model yet)
-    console.log(`[Notification] Expert ${session.expertId}: Session on ${session.scheduledAt.toLocaleString()} was cancelled by parent.`);
 
     return cancelled;
   }
@@ -1057,7 +514,7 @@ export class ParentService {
             data: { notificationType: "sessionRescheduled", sessionId }
           });
         } catch (err) {
-          console.error("Failed to send push notification to user for rescheduled session:", err);
+          console.error("Failed to send push notification to user for rescheduled session");
         }
       }
 
@@ -1090,7 +547,7 @@ export class ParentService {
                 data: { notificationType: "sessionRescheduled", sessionId }
               });
             } catch (err) {
-              console.error("Failed to send push notification to partner for rescheduled session:", err);
+              console.error("Failed to send push notification to partner for rescheduled session");
             }
           }
         }
@@ -1120,11 +577,11 @@ export class ParentService {
             data: { notificationType: "sessionRescheduled", sessionId }
           });
         } catch (err) {
-          console.error("Failed to send push notification to expert for rescheduled session:", err);
+          console.error("Failed to send push notification to expert for rescheduled session");
         }
       }
     } catch (err) {
-      console.error("Failed to send notifications for rescheduled session:", err);
+      console.error("Failed to send notifications for rescheduled session");
     }
 
     return rescheduled;
@@ -1352,7 +809,7 @@ export class ParentService {
         }
       }
     } catch (err) {
-      console.error('Failed to generate real database notifications:', err);
+      console.error('Failed to generate real database notifications');
     }
 
     // Return all active (un-dismissed) notifications
@@ -1444,7 +901,7 @@ export class ParentService {
 
     const basePrice = expert.profile?.consultationPrice || 500;
     const resolvedCurrency = (data.currency || "INR").toUpperCase();
-    let finalPrice = data.amount;
+    let finalPrice: number | undefined;
     if (!finalPrice) {
       if (resolvedCurrency === "USD") {
         finalPrice = Math.round((basePrice / 83) * 100) / 100;
@@ -1463,7 +920,8 @@ export class ParentService {
         product_type: "expert_consultation",
         rbi_purpose_code: "P1006",
         expert_id: data.expertId,
-        customer_phone: data.phone || "",
+        account_id: user.id,
+        slot: new Date(data.scheduledAt).toISOString(),
       }
     };
     
@@ -1574,7 +1032,7 @@ export class ParentService {
               }
             });
           } catch (pushErr) {
-            console.error("Failed to send crisis alert push to parent:", pushErr);
+            console.error("Failed to send crisis alert push to parent");
           }
         }
 
@@ -1586,12 +1044,12 @@ export class ParentService {
               `Infano Care: ${teenName} recently expressed feelings of emotional distress in the app. Please check in with her with a gentle, supportive conversation. 💙`
             );
           } catch (smsErr) {
-            console.error("Failed to send crisis SMS to parent:", smsErr);
+            console.error("Failed to send crisis SMS to parent");
           }
         }
       }
     } catch (err) {
-      console.error("Failed to process parent crisis alert:", err);
+      console.error("Failed to process parent crisis alert");
     }
   }
 }

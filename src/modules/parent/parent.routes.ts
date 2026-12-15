@@ -1,9 +1,10 @@
+import { requireFamily } from "../family/family.js";
 import { Router } from "express";
 import { ParentController } from "./parent.controller.js";
 import { ParentSpaceController } from "./parent-space.controller.js";
 import { RewardsController } from "../rewards/rewards.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
-import { requireParentAccess } from "../../common/middleware/parentAccess.js";
+import { requireParentAccess, requireDeletionConfirmation } from "../../common/middleware/parentAccess.js";
 
 const router = Router();
 
@@ -22,8 +23,8 @@ router.get("/", ParentController.getLinks);
 router.get("/notifications", ParentController.getNotifications);
 router.delete("/notifications/:id", ParentController.dismissNotification);
 router.delete("/notifications", ParentController.clearAllNotifications);
-router.get("/dashboard-summary", ParentController.getDashboardSummary);
-router.get("/daughter/:teenId/report", ParentController.getDaughterReport);
+router.get("/dashboard-summary", requireParentAccess, requireFamily, ParentController.getDashboardSummary);
+router.get("/daughter/:teenId/report", requireParentAccess, (_req,res)=>{res.sendStatus(404);});
 router.post("/cancel/:id", ParentController.cancelInvite);
 router.post("/accept/:id", ParentController.acceptInvite);
 
@@ -43,18 +44,19 @@ router.delete("/resources/:id/bookmark", ParentController.unbookmarkResource);
 
 // Parent Space Orders, Refunds, Settings & Help (auth required)
 router.get("/dashboard-access", ParentSpaceController.getDashboardAccess);
+router.get("/deletions", requireParentAccess, ParentSpaceController.deletions);
 router.get("/orders-summary", requireParentAccess, ParentSpaceController.getOrdersSummary);
 router.post("/orders/:orderId/refund", requireParentAccess, ParentSpaceController.requestRefund);
 router.post("/orders/:orderId/report", requireParentAccess, ParentSpaceController.reportOrderIssue);
 router.patch("/orders/:orderId/address", requireParentAccess, ParentSpaceController.updateOrderAddress);
 
-router.get("/settings", requireParentAccess, ParentSpaceController.getSettings);
-router.patch("/settings", requireParentAccess, ParentSpaceController.updateSettings);
+router.get("/settings", requireParentAccess, requireFamily, ParentSpaceController.getSettings);
+router.patch("/settings", requireParentAccess, requireFamily, ParentSpaceController.updateSettings);
 router.post("/settings/change-pin", requireParentAccess, ParentSpaceController.changePin);
-router.patch("/learners/:learnerId", requireParentAccess, ParentSpaceController.updateLearner);
+router.patch("/learners/:learnerId", requireParentAccess, requireFamily, ParentSpaceController.updateLearner);
 router.delete("/learners/:learnerId/health-answers", requireParentAccess, ParentSpaceController.clearHealthAnswers);
-router.get("/learners/:learnerId/growth-report", requireParentAccess, RewardsController.getGrowthReport);
-router.delete("/learners/:learnerId", requireParentAccess, ParentSpaceController.deleteLearner);
+router.get("/learners/:learnerId/growth-report", requireParentAccess, (_req,res)=>{res.sendStatus(404);});
+router.delete("/learners/:learnerId", requireParentAccess, requireDeletionConfirmation, ParentSpaceController.deleteLearner);
 
 router.post("/support/concern", ParentSpaceController.submitConcern);
 

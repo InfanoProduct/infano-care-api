@@ -1,3 +1,4 @@
+import { requireAuth } from "../../common/middleware/requireAuth.js";
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { ShopController } from "./shop.controller.js";
@@ -133,7 +134,7 @@ router.post("/coupons/validate", couponLimiter, ShopController.validateCoupon);
  *       201:
  *         description: Order created
  */
-router.post("/orders", orderLimiter, validate(createOrderSchema), ShopController.createOrder);
+router.post("/orders", (req,res,next) => req.get("authorization") ? requireAuth(req,res,next) : next(), orderLimiter, validate(createOrderSchema), ShopController.createOrder);
 router.post("/orders/pay-card", orderLimiter, validate(payCardSchema), ShopController.payWithCard);
 
 /**
@@ -183,7 +184,7 @@ router.post("/orders/verify", validate(verifyPaymentSchema), ShopController.veri
  *       409:
  *         description: Capture already in progress
  */
-router.post("/orders/paypal-capture", validate(paypalCaptureSchema), ShopController.capturePaypalOrder);
+router.post("/orders/paypal-capture", (_req,res) => { res.status(503).json({error:"PayPal checkout is unavailable."}); });
 
 /**
  * @openapi
@@ -213,7 +214,7 @@ router.post("/webhook", ShopController.webhook);
  *       401:
  *         description: Invalid PayPal signature
  */
-router.post("/webhook/paypal", ShopController.paypalWebhook);
+router.post("/webhook/paypal", (_req,res) => { res.status(503).json({error:"PayPal reconciliation is paused."}); });
 
 
 // Admin Coupon Management Routes (Secure)

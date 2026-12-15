@@ -29,7 +29,7 @@ export class PeerLineService {
         is_available: availableCount > 0,
       };
     } catch (err) {
-      logger.warn(`[PeerLineService] Error checking availability from DB: ${err}. Returning cached fallback.`);
+      logger.warn("[PeerLineService] Error checking availability from DB");
       return {
         available_mentor_count: 1,
         estimated_wait_minutes: 0,
@@ -150,7 +150,7 @@ export class PeerLineService {
       const socketModule = await import('./peerline.socket.js');
       await socketModule.broadcastConnectionRequest(connection.id, mentorId);
     } catch (e) {
-      console.error('[PeerLine] Socket broadcast failed after connection request:', e);
+      console.error('[PeerLine] Socket broadcast failed after connection request');
     }
 
     return connection;
@@ -230,7 +230,7 @@ export class PeerLineService {
         await socketModule.broadcastDirectRequest(session.id, input.requestedMentorId);
       }
     } catch (e) {
-      console.error('[PeerLine] Socket broadcast failed after request:', e);
+      console.error('[PeerLine] Socket broadcast failed after request');
     }
 
     return session;
@@ -404,18 +404,20 @@ export class PeerLineService {
       }
     });
 
-    if (!session) throw new Error('Connection not found');
+    if (!session || (session.menteeId !== userId && session.mentorId !== userId)) throw new Error('Connection unavailable');
+    const expectedRole = session.menteeId===userId ? 'mentee' : 'mentor';
+    if (senderRole!==expectedRole || messageType!=='TEXT' || mediaUrl || typeof content!=='string' || !content.trim() || content.length>5000) {
+      throw new Error('Message unavailable');
+    }
 
     // Allow messaging in ACTIVE connections. MATCHING (pending) connections:
     // only system messages or the initial intro message from the mentee are allowed.
     if (session.status !== PeerLineStatus.ACTIVE && session.status !== PeerLineStatus.MATCHING) {
-      if (senderRole !== 'system') {
-        throw new Error('Can only send messages in an active or pending connection');
-      }
+      throw new Error('Can only send messages in an active or pending connection');
     }
 
     // 2. Scan for PII (Server side enforcement) - Only for text
-    if (content && this.scanForPII(content) && senderRole !== 'system') {
+    if (content && this.scanForPII(content)) {
       throw new Error('PII_BLOCKED');
     }
 
@@ -460,7 +462,7 @@ export class PeerLineService {
       if (recipient && recipient.fcmToken) {
         const payload = {
           title: senderName,
-          body: message.messageType === 'TEXT' ? (content || '') : (message.messageType === 'VOICE' ? '🎤 Voice note' : '📷 Image'),
+          body: "You have a new message in PeerLine.",
           deepLink: `infano://peerline/chat/${sessionId}`,
           data: {
             type: 'PEERLINE_CHAT',
@@ -744,7 +746,7 @@ export class PeerLineService {
       const socketModule = await import('./peerline.socket.js');
       await socketModule.broadcastAvailabilityUpdate();
     } catch (e) {
-      console.error('[PeerLine] Socket broadcast failed during availability update:', e);
+      console.error('[PeerLine] Socket broadcast failed during availability update');
     }
 
     return {
@@ -815,7 +817,7 @@ export class PeerLineService {
       // Notify the teen that their request was accepted
       await socketModule.broadcastConnectionAccepted(acceptedConnection.id, acceptedConnection.menteeId, mentorId);
     } catch (e) {
-      console.error('[PeerLine] Failed to broadcast connection accepted:', e);
+      console.error('[PeerLine] Failed to broadcast connection accepted');
     }
 
     return acceptedConnection;
@@ -863,7 +865,7 @@ export class PeerLineService {
       const socketModule = await import('./peerline.socket.js');
       await socketModule.broadcastConnectionDeclined(connectionId, connection.menteeId);
     } catch (e) {
-      console.error('[PeerLine] Failed to broadcast connection declined:', e);
+      console.error('[PeerLine] Failed to broadcast connection declined');
     }
 
     return declined;
@@ -904,7 +906,7 @@ export class PeerLineService {
       const socketModule = await import('./peerline.socket.js');
       await socketModule.broadcastConnectionDeclined(connectionId, connection.mentorId || '');
     } catch (e) {
-      console.error('[PeerLine] Failed to broadcast connection cancel:', e);
+      console.error('[PeerLine] Failed to broadcast connection cancel');
     }
 
     return cancelled;
@@ -1012,7 +1014,7 @@ export class PeerLineService {
 
       return formatted;
     } catch (error) {
-      logger.warn(`[PeerLineService] Error searching mentors from DB: ${error}.`);
+      logger.warn("[PeerLineService] Error searching mentors from DB");
       return [];
     }
   }
@@ -1063,7 +1065,7 @@ export class PeerLineService {
       const socketModule = await import('./peerline.socket.js');
       await socketModule.broadcastAvailabilityUpdate();
     } catch (e) {
-      console.error('[PeerLine] Socket broadcast failed during onboard:', e);
+      console.error('[PeerLine] Socket broadcast failed during onboard');
     }
 
     return profile;

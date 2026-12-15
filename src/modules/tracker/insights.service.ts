@@ -163,7 +163,7 @@ export class InsightsService {
       });
       return { success: true, pointsAwarded: points };
     } catch (e) {
-      console.error("[TRACKER] Failed to log read daily insight quest completion:", e);
+      console.error("[TRACKER] Failed to log read daily insight quest completion");
       return { success: true, pointsAwarded: 0 };
     }
   }

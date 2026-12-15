@@ -19,7 +19,7 @@ const discoverSchema = z.object({
 });
 
 const reflectSchema = z.object({
-  journalText: z.string().optional(),
+  journalText: z.never().optional(),
   quickCheckAnswers: z.record(z.string(), z.any()).optional(),
 });
 

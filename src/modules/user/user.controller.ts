@@ -14,9 +14,9 @@ export class UserController {
       });
       if (!user) throw new AppError("User not found", 404);
 
-      const { onboardingCompletedAt, ...userWithoutDate } = user;
+      const { onboardingCompletedAt, parentPin, password, fcmToken, ...userWithoutDate } = user;
       res.status(200).json({
-        ...userWithoutDate,
+        ...userWithoutDate, hasParentPin:Boolean(parentPin),
         onboardingCompletedAt,
         isOnboardingCompleted: onboardingCompletedAt !== null,
       });
@@ -30,15 +30,10 @@ export class UserController {
       const userId = (req as any).userId || (req as any).user?.id;
       if (!userId) throw new AppError("Unauthorized", 401);
 
-      const [user, cycleProfile] = await Promise.all([
-        prisma.user.findUnique({
-          where: { id: userId },
-          include: { profile: true, peerApplication: true },
-        }),
-        prisma.cycleProfile.findUnique({
-          where: { userId },
-        }),
-      ]);
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        include: { profile: true, peerApplication: true },
+      });
 
       if (!user) throw new AppError("User not found", 404);
 
@@ -65,15 +60,15 @@ export class UserController {
       const dayOfYear = Math.floor(diff / oneDay);
       const quoteIndex = dayOfYear % quotes.length;
 
-      const { onboardingCompletedAt, ...userWithoutDate } = user;
+      const { onboardingCompletedAt, parentPin, password, fcmToken, ...userWithoutDate } = user;
 
       res.status(200).json({
         user: {
-          ...userWithoutDate,
+          ...userWithoutDate, hasParentPin:Boolean(parentPin),
           onboardingCompletedAt,
           isOnboardingCompleted: onboardingCompletedAt !== null,
         },
-        cycleProfile,
+        cycleProfile: null,
         quote: {
           quote: quotes[quoteIndex],
           date: new Date().toISOString().split("T")[0],
@@ -225,6 +220,7 @@ export class UserController {
       });
 
       const updatedUser = await prisma.user.findUnique({
+        omit:{password:true,parentPin:true,fcmToken:true},
         where: { id: userId },
         include: { profile: true }
       });

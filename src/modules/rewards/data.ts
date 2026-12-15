@@ -81,30 +81,6 @@ export const REWARD_RULES: RewardRule[] = [
     "status": "proposed"
   },
   {
-    "id": "free.diary",
-    "offering": "free",
-    "eventType": "diary.checkin",
-    "label": "Diary check-in",
-    "petals": 5,
-    "capScope": "per_day",
-    "entityKey": null,
-    "maxOccurrences": null,
-    "cadenceLabel": "once a day",
-    "status": "seed"
-  },
-  {
-    "id": "free.journal",
-    "offering": "free",
-    "eventType": "journal.entry_saved",
-    "label": "Journal entry",
-    "petals": 10,
-    "capScope": "per_day",
-    "entityKey": null,
-    "maxOccurrences": null,
-    "cadenceLabel": "once a day",
-    "status": "seed"
-  },
-  {
     "id": "free.myth",
     "offering": "free",
     "eventType": "myth.answered",
@@ -323,7 +299,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "onboarding.seeds_planted",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 1,
     "status": "seed"
   },
@@ -339,7 +315,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "diary.checkin_days",
     "goal": 7,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 2,
     "status": "seed"
   },
@@ -355,7 +331,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "journal.entries",
     "goal": 5,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 3,
     "status": "seed"
   },
@@ -371,7 +347,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "myths.correct",
     "goal": 20,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 4,
     "status": "seed"
   },
@@ -387,7 +363,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "calm.sessions",
     "goal": 5,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 5,
     "status": "seed"
   },
@@ -403,7 +379,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "learning.active_days_7d",
     "goal": 3,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 6,
     "status": "seed"
   },
@@ -419,7 +395,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "seasonal.bloom_challenge_done",
     "goal": 1,
     "secretUntilEarned": true,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 7,
     "status": "seed"
   },
@@ -435,7 +411,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.lessons_completed",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 8,
     "status": "seed"
   },
@@ -451,7 +427,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.lessons_completed",
     "goal": 8,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 9,
     "status": "seed"
   },
@@ -467,7 +443,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.lessons_completed",
     "goal": 15,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 10,
     "status": "seed"
   },
@@ -483,7 +459,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.checkin_passed:w1",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 11,
     "status": "seed"
   },
@@ -499,7 +475,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.checkin_passed:w2",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 12,
     "status": "seed"
   },
@@ -515,7 +491,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.checkin_passed:w3",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 13,
     "status": "seed"
   },
@@ -531,7 +507,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.checkin_passed:w4",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 14,
     "status": "seed"
   },
@@ -547,7 +523,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.best_checkin_score",
     "goal": 10,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 15,
     "status": "seed"
   },
@@ -563,7 +539,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.school_day_best_path",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 16,
     "status": "seed"
   },
@@ -579,7 +555,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.world_pauses_complete",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 17,
     "status": "seed"
   },
@@ -595,7 +571,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "course.gigi_taps",
     "goal": 10,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 18,
     "status": "seed"
   },
@@ -611,7 +587,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:1",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 19,
     "status": "proposed"
   },
@@ -627,7 +603,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:2",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 20,
     "status": "proposed"
   },
@@ -643,7 +619,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:3",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 21,
     "status": "proposed"
   },
@@ -659,7 +635,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:4",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 22,
     "status": "proposed"
   },
@@ -675,7 +651,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.red_dot_chapters",
     "goal": 3,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 23,
     "status": "proposed"
   },
@@ -691,7 +667,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:8",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 24,
     "status": "proposed"
   },
@@ -707,7 +683,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.chapter_completed:9",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 25,
     "status": "proposed"
   },
@@ -723,7 +699,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "ebook.units_done",
     "goal": 45,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 26,
     "status": "proposed"
   },
@@ -739,7 +715,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "book.chapters_ticked",
     "goal": 3,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 27,
     "status": "proposed"
   },
@@ -755,7 +731,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "book.chapters_ticked",
     "goal": 9,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 28,
     "status": "proposed"
   },
@@ -771,7 +747,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "wb.pages_stamped",
     "goal": 18,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 29,
     "status": "proposed"
   },
@@ -787,7 +763,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "wb.sections_completed",
     "goal": 5,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 30,
     "status": "proposed"
   },
@@ -803,7 +779,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "bubble.story_read:2",
     "goal": 1,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 31,
     "status": "proposed"
   },
@@ -819,7 +795,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "bubble.stories_read",
     "goal": 6,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 32,
     "status": "proposed"
   },
@@ -835,7 +811,7 @@ export const BADGES: BadgeDef[] = [
     "metric": "bubble.units_done",
     "goal": 18,
     "secretUntilEarned": false,
-    "showToParentDefault": true,
+    "showToParentDefault": false,
     "sortOrder": 33,
     "status": "proposed"
   }

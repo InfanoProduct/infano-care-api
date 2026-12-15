@@ -9,11 +9,11 @@ export interface SmsProvider {
 // ─── Mock Provider (dev) ──────────────────────────────────────────────────────
 class MockSmsProvider implements SmsProvider {
   async send(phone: string, otp: string, appHash?: string): Promise<void> {
-    logger.info({ phone, otp, appHash }, `[SMS MOCK] OTP Generated: ${otp}. This code would be sent via SMS in production.`);
+    logger.info("[SMS MOCK] OTP generated");
   }
 
   async sendAlert(phone: string, message: string): Promise<void> {
-    logger.info({ phone, message }, `[SMS MOCK] Alert Generated: ${message}. This message would be sent via SMS in production.`);
+    logger.info("[SMS MOCK] Alert generated");
   }
 }
 
@@ -39,7 +39,7 @@ class Msg91SmsProvider implements SmsProvider {
       // MSG91 allows passing extra variables. We'll assume the template has a variable for the hash.
       // This is a common pattern for Android SMS Retriever API.
       url += `&extra_param=${encodeURIComponent(JSON.stringify({ hash: appHash }))}`;
-      logger.info({ phone, appHash }, "[SMS MSG91] App Hash included in request.");
+      logger.info("[SMS MSG91] App Hash included in request.");
     }
 
     const res = await fetch(url, { method: "POST" });
@@ -135,20 +135,20 @@ class TwoFactorSmsProvider implements SmsProvider {
     const templateName = process.env.TWOFACTOR_OTP_TEMPLATE || "InfanoOTPMessage";
     const url = `https://2factor.in/API/V1/${this.apiKey}/SMS/${encodedPhone}/${otp}/${templateName}`;
     
-    logger.info({ phone: encodedPhone, templateName }, `[SMS 2FACTOR] Sending OTP via 2Factor.in (${templateName})...`);
+    logger.info("[SMS 2FACTOR] Sending OTP");
     
     try {
       const res = await fetch(url);
       const data = await res.json() as any;
       
       if (!res.ok || data.Status !== "Success") {
-        logger.error({ phone: encodedPhone, response: data }, `[SMS 2FACTOR] Failed to send OTP`);
+        logger.error(`[SMS 2FACTOR] Failed to send OTP`);
         throw new Error(`2Factor OTP send failed: ${data.Details || res.statusText}`);
       }
       
-      logger.info({ phone: encodedPhone, sessionId: data.Details }, `[SMS 2FACTOR] OTP sent successfully via 2Factor.in`);
+      logger.info(`[SMS 2FACTOR] OTP sent successfully via 2Factor.in`);
     } catch (error: any) {
-      logger.error({ phone: encodedPhone, error: error.message }, `[SMS 2FACTOR] Exception while sending OTP`);
+      logger.error(`[SMS 2FACTOR] Exception while sending OTP`);
       throw error;
     }
   }
@@ -169,13 +169,13 @@ class TwoFactorSmsProvider implements SmsProvider {
       const data = await res.json() as any;
       
       if (!res.ok || data.Status !== "Success") {
-        logger.error({ phone: mobile, response: data }, `[SMS 2FACTOR] Failed to send Alert`);
+        logger.error(`[SMS 2FACTOR] Failed to send Alert`);
         throw new Error(`2Factor Alert send failed: ${data.Details || res.statusText}`);
       }
       
-      logger.info({ phone: mobile }, `[SMS 2FACTOR] Alert sent successfully via 2Factor.in`);
+      logger.info(`[SMS 2FACTOR] Alert sent successfully via 2Factor.in`);
     } catch (error: any) {
-      logger.error({ phone: mobile, error: error.message }, `[SMS 2FACTOR] Exception while sending Alert`);
+      logger.error(`[SMS 2FACTOR] Exception while sending Alert`);
       throw error;
     }
   }

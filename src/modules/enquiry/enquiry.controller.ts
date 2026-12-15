@@ -56,6 +56,10 @@ export class EnquiryController {
   static async submitEnquiry(req: Request, res: Response, next: NextFunction) {
     try {
       const validatedData = enquirySchema.parse(req.body);
+      if (/^grievance_/i.test(validatedData.type.trim())) {
+        res.status(410).json({error:"Submit reports through the Report a concern form."});
+        return;
+      }
 
       const enquiry = await prisma.enquiry.create({
         data: {

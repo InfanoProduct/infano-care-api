@@ -34,7 +34,7 @@ export class ParentController {
       const links = await ParentService.getLinks(userId);
       res.json(links);
     } catch (error: any) {
-      console.error("[getLinks ERROR]:", error);
+      console.error("[getLinks ERROR]");
       res.status(400).json({ error: error.message || "Failed to get links" });
     }
   }

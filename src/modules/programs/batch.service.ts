@@ -240,7 +240,7 @@ export class BatchService {
 
     // Trigger multi-channel notifications (In-app, Push, Email) to enrolled students, parents, and expert mentor
     SessionNotificationService.notifySessionScheduled(session.id, "scheduled").catch(err => {
-      console.error("Failed to dispatch notifications for batch session:", err);
+      console.error("Failed to dispatch notifications for batch session");
     });
 
     return session;
@@ -288,7 +288,7 @@ export class BatchService {
     // If date/time or meeting link changed, notify participants of the rescheduled session
     if (data.scheduledAt || (data.meetLink && data.meetLink !== session.meetLink)) {
       SessionNotificationService.notifySessionScheduled(updated.id, "rescheduled").catch(err => {
-        console.error("Failed to dispatch reschedule notifications for batch session:", err);
+        console.error("Failed to dispatch reschedule notifications for batch session");
       });
     }
 

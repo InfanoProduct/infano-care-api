@@ -1,19 +1,25 @@
 import { PrismaClient } from "@prisma/client";
 
 const globalForPrisma = globalThis as unknown as {
-  prisma: PrismaClient | undefined;
+  prisma: ReturnType<typeof createClient> | undefined;
 };
 
-const logLevels: ("query" | "error" | "warn")[] = ["error", "warn"];
-if (process.env.PRISMA_LOG_QUERIES === "true") {
-  logLevels.push("query");
+function createClient() {
+  return new PrismaClient({
+    // Keep SQL and raw Prisma exceptions out of stdout.
+    log: [{ emit: "event", level: "error" }],
+    omit: {
+      supportTicket: { trackingHash:true, intakeKey:true },
+      learnerProfile: { periodStatus: true, worries: true },
+      communityPost: { journalData: true, journalEntryId: true },
+      learnerLessonProgress: { pauseThinkAnswers: true, reflectAnswers: true },
+      learnerCheckinAttempt: { answers: true },
+      learnerActivityResult: { flags: true },
+    },
+  });
 }
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
-    log: logLevels,
-  });
+export const prisma = globalForPrisma.prisma ?? createClient();
 
 if (process.env.NODE_ENV !== "production") globalForPrisma.prisma = prisma;
 

@@ -1,21 +1,22 @@
-import jwt from 'jsonwebtoken';
-import { env } from '../../config/env.js';
-import { Socket } from 'socket.io';
+import type { Socket } from "socket.io";
+import { verifyActiveAccount } from "./requireAuth.js";
 
-import { logger } from '../../config/logger.js';
-
-export function socketAuthMiddleware(socket: Socket, next: (err?: Error) => void) {
-  const token = socket.handshake.auth.token || socket.handshake.headers.authorization?.split(' ')[1];
-  if (!token) {
-    logger.warn({ socketId: socket.id }, 'Socket auth failed: Token missing');
-    return next(new Error('Authentication error: Token missing'));
-  }
+export async function socketAuthMiddleware(socket: Socket, next: (err?: Error) => void) {
+  const auth = socket.handshake.headers.authorization;
+  const token = socket.handshake.auth.token ?? (auth?.startsWith("Bearer ") ? auth.slice(7) : undefined);
+  if (typeof token !== "string" || token.length>4096) return next(new Error("Authentication required."));
   try {
-    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as any;
-    (socket as any).userId = decoded.sub || decoded.id;
+    const identity = await verifyActiveAccount(token);
+    Object.assign(socket,{userId:identity.user.id});
+    socket.data.role = identity.user.role;
+    // Reconnect with a fresh token after expiry. Account revocation is also polled.
+    const timer = setInterval(async()=>{
+      try { await verifyActiveAccount(token); } catch { socket.disconnect(true); }
+    },30000);
+    timer.unref();
+    const expiry = setTimeout(()=>socket.disconnect(true),Math.max(0,identity.expiresAt-Date.now()));
+    expiry.unref();
+    socket.on("disconnect",()=>{clearTimeout(expiry);clearInterval(timer);});
     next();
-  } catch (err) {
-    logger.warn({ socketId: socket.id, err }, 'Socket auth failed: Invalid token');
-    next(new Error('Authentication error: Invalid token'));
-  }
+  } catch { next(new Error("Authentication required.")); }
 }

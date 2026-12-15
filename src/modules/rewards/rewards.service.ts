@@ -1,3 +1,4 @@
+import { progressPayload } from "./progress-payload.js";
 import { prisma, type Prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import {
@@ -242,7 +243,7 @@ export class RewardsService {
   }
 
   /**
-   * Backfills legacy course lessons, eBook activities/pages, and journal entries
+   * Backfills legacy course lessons, and eBook activities/pages
    * into the unified rewards engine once per child if no LearningEvents exist yet.
    */
   private static async syncLegacyProgress(userId: string, childId: string) {
@@ -253,7 +254,6 @@ export class RewardsService {
       where: { id: childId },
       include: {
         ebookStates: true,
-        journalEntries: { select: { id: true, createdAt: true }, take: 20 },
       },
     });
     if (!child) return;
@@ -272,7 +272,6 @@ export class RewardsService {
     const hasAnyProgress =
       child.completedLessons.length > 0 ||
       child.ebookStates.length > 0 ||
-      child.journalEntries.length > 0 ||
       child.petalsCount > 0;
 
     if (hasAnyProgress) {
@@ -319,15 +318,6 @@ export class RewardsService {
           payload: { chapter: 1 },
         });
       }
-    }
-
-    for (const j of child.journalEntries) {
-      events.push({
-        id: `legacy_journal_${j.id}`,
-        type: "journal.entry_saved",
-        occurredAt: j.createdAt.toISOString(),
-        localDate: toIsoDate(j.createdAt),
-      });
     }
 
     for (const ev of events) {
@@ -400,7 +390,9 @@ export class RewardsService {
     const sharedBadges: string[] = [];
     for (const b of badgeRows) {
       earnedBadges[b.badgeId] = b.earnedAt.toISOString();
-      if (b.sharedWithParent) sharedBadges.push(b.badgeId);
+      if (b.sharedWithParent && !["badge-diary-keeper", "badge-reflective-writer"].includes(b.badgeId)) {
+        sharedBadges.push(b.badgeId);
+      }
     }
 
     const freeInventory = SHOP_ITEMS.filter((i) => i.freeOnSignup).map((i) => i.id);
@@ -439,8 +431,8 @@ export class RewardsService {
     return {
       offerings: offerings.length ? offerings : OFFERINGS,
       levels: levels.length ? levels : GARDEN_LEVELS,
-      rules: rules.length ? rules : REWARD_RULES,
-      badges: badges.length ? badges : BADGES,
+      rules: (rules.length ? rules : REWARD_RULES).filter(rule => !["free.diary", "free.journal"].includes(rule.id)),
+      badges: (badges.length ? badges : BADGES).filter(b => !["badge-diary-keeper", "badge-reflective-writer"].includes(b.id)).map(b => ({ ...b, showToParentDefault: false })),
       shopItems: shopItems.length ? shopItems : SHOP_ITEMS,
     };
   }
@@ -464,7 +456,7 @@ export class RewardsService {
       ledger: [],
       awards: new Set<string>(),
       earnedBadges: Object.fromEntries(Object.entries(state.earnedBadges).filter(([id]) => state.sharedBadges.includes(id))),
-      activeDates: state.activeDates,
+      activeDates: [],
     } : state;
 
     return {
@@ -496,6 +488,9 @@ export class RewardsService {
     },
     options?: { skipEntitlementSync?: boolean }
   ) {
+    if (input.type === "diary.checkin" || input.type === "journal.entry_saved") {
+      throw new AppError("Private entries do not generate learning events.", 400);
+    }
     const child = await this.resolveChild(userId, input.childId);
     if (!options?.skipEntitlementSync) {
       await this.syncLegacyEntitlements(userId, child.id);
@@ -511,7 +506,7 @@ export class RewardsService {
       type: input.type,
       occurredAt: now.toISOString(),
       localDate,
-      payload: input.payload ?? {},
+      payload: progressPayload(input.payload),
     };
 
     const outcome = await prisma.$transaction(
@@ -573,12 +568,11 @@ export class RewardsService {
         const newBadges = result.newBadges
           .filter((badgeId) => !prevBadges[badgeId])
           .map((badgeId) => {
-            const badgeDef = BADGES.find((b) => b.id === badgeId);
             return {
               childId: child.id,
               badgeId,
               earnedAt: new Date(state.earnedBadges[badgeId] || now.toISOString()),
-              sharedWithParent: badgeDef?.showToParentDefault ?? true,
+              sharedWithParent: false,
             };
           });
 
@@ -741,6 +735,9 @@ export class RewardsService {
     shared: boolean
   ) {
     const child = await this.resolveChild(userId, childId);
+    if (shared && ["badge-diary-keeper", "badge-reflective-writer"].includes(badgeId)) {
+      throw new AppError("Private activity badges cannot be shared.", 400);
+    }
     const updated = await prisma.childBadge.updateMany({
       where: { childId: child.id, badgeId },
       data: { sharedWithParent: shared },

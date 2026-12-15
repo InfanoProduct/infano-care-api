@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { Request, RequestHandler } from "express";
 import { prisma } from "../../db/client.js";
 import { redis } from "../../db/redis.js";
@@ -48,8 +48,12 @@ export async function grantParentAccess(req: Request, verify: () => Promise<unkn
   await verify();
   const remember = user?.pinAskMode === "every_24h";
   const token = randomUUID();
-  await redis.setex(grantKey(req.authSessionId), remember ? 86400 : 1800,
-    JSON.stringify([userId, token, revision, remember]));
+  await redis.multi().del("family-learner:"+req.authSessionId).setex(grantKey(req.authSessionId), remember ? 86400 : 1800,
+    JSON.stringify([userId, token, revision, remember])).exec();
+  const target = req.body?.deleteLearnerId;
+  if (typeof target === "string" && target.length > 0 && target.length <= 128) {
+    await redis.setex(deletionKey(req,token,target),60,"confirmed");
+  }
   return { token, remember };
 }
 
@@ -60,4 +64,20 @@ export const requireParentAccess: RequestHandler = async (req, res, next) => {
   } catch (error) {
     next(error);
   }
+};
+
+function deletionKey(req: Request, token: string, learnerId: string) {
+  const digest = createHash("sha256").update(JSON.stringify([req.userId,req.authSessionId,token,learnerId])).digest("hex");
+  return "confirm-delete:"+digest;
+}
+
+export const requireDeletionConfirmation: RequestHandler = async (req,res,next) => {
+  const token = req.get("x-parent-access");
+  const learnerId = req.params.learnerId;
+  if (!token || !req.authSessionId || typeof learnerId !== "string" ||
+      await redis.del(deletionKey(req,token,learnerId)) !== 1) {
+    res.status(403).json({error:"Verify your parent PIN again to delete this learner."});
+    return;
+  }
+  next();
 };

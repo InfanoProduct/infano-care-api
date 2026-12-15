@@ -30,7 +30,7 @@ export function initTrackerJobs() {
       await TrackerNotificationService.checkStreakAtRiskAlerts();
       await TrackerNotificationService.checkDailyCycleInsights();
     } catch (error: any) {
-      logger.warn(`[TrackerCron] Background check skipped/errored: ${error?.message || error}`);
+      logger.warn("[TrackerCron] Background check skipped/errored");
     } finally {
       isRunningTrackerCheck = false;
     }

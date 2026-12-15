@@ -119,7 +119,7 @@ export function initParentJobs() {
         }
       }
     } catch (error: any) {
-      logger.warn(`[ParentCron] Expert session check skipped/errored: ${error?.message || error}`);
+      logger.warn("[ParentCron] Expert session check skipped/errored");
     } finally {
       isCheckingExpertSessions = false;
     }

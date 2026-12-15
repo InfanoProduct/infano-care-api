@@ -64,7 +64,7 @@ export class CrisisAlertService {
         return { isCrisis: false, parentsNotifiedCount: 0 };
       }
 
-      logger.warn({ userId, source }, `[SAFETY CRISIS] Suicide/self-harm distress detected in ${source}`);
+      logger.warn("[SAFETY CRISIS] Safety escalation triggered");
 
       // 1. Fetch all linked parents
       const linkedParents = await prisma.parentLink.findMany({

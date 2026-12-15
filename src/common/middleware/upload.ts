@@ -1,64 +1,23 @@
-import multer from 'multer';
-import path from 'path';
-import fs from 'fs';
-import { v4 as uuidv4 } from 'uuid';
-import { AppError } from './errorHandler.js';
-
-// Ensure upload directory exists
-const uploadDir = 'uploads';
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const folder = (req.query.folder as string) || '';
-    const targetDir = path.join(uploadDir, folder);
-    
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
-    }
-    
-    cb(null, targetDir);
-  },
-  filename: (req, file, cb) => {
-    const folder = (req.query.folder as string) || '';
-    const ext = path.extname(file.originalname);
-    const originalName = path.basename(file.originalname, ext);
-    // Sanitize the original name: replace spaces and special characters with dashes
-    const sanitized = originalName
-      .replace(/[^a-zA-Z0-9-_]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    const base = sanitized || 'file';
-    if (folder === 'assets') {
-      cb(null, `${base}${ext}`);
-      return;
-    }
-
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const filename = `${base}-${uniqueSuffix}${ext}`;
-
-    cb(null, filename);
-  },
-});
-
-const fileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-  const allowedTypes = /jpeg|jpg|png|gif|webp|mp4|mov|avi|mkv|m4a|mp3|wav|aac|ogg|webm|mpeg|audio|video|pdf/;
-  const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = allowedTypes.test(file.mimetype);
-
-  if (extname || mimetype) {
-    return cb(null, true);
-  } else {
-    cb(new Error('Only images, audio, video, and PDF files are allowed'));
-  }
-};
-
+import multer from "multer";
+import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs";
+import { uploadStagingDirectory } from "../utils/storage.js";
+import { rasterExtension } from "../utils/public-file-policy.js";
+import { AppError } from "./errorHandler.js";
 
 export const upload = multer({
-  storage,
-  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB limit
-  fileFilter,
+  storage:multer.diskStorage({
+    destination:(_req,_file,callback)=>{
+      const directory = uploadStagingDirectory();
+      mkdir(directory,{recursive:true,mode:0o700},err=>callback(err,directory));
+    },
+    filename:(_req,file,callback)=>{
+      callback(null,randomUUID() + rasterExtension(file.mimetype));
+    },
+  }),
+  fileFilter:(_req,file,callback)=>{
+    if (!rasterExtension(file.mimetype)) return callback(new AppError("Choose a JPEG, PNG or WebP image.",415));
+    callback(null,true);
+  },
+  limits:{fileSize:8*1024*1024,files:1,fields:20,fieldSize:32*1024,parts:21},
 });

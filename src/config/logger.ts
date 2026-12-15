@@ -1,3 +1,4 @@
+import { logMetadata } from "./log-metadata.js";
 import pino from "pino";
 import { env, isProd } from "./env.js";
 
@@ -12,6 +13,7 @@ import { env, isProd } from "./env.js";
 
 const getTransport = () => {
   // If explicitly requested GELF and pino-gelf is available
+  if (isProd) return undefined;
   if (env.LOG_DRIVER === "gelf") {
     return {
       target: "pino-gelf/transport",
@@ -44,6 +46,8 @@ const getTransport = () => {
 
 export const logger = pino({
   level: env.LOG_LEVEL,
+  timestamp:pino.stdTimeFunctions.isoTime,
+  formatters: { log: logMetadata },
   transport: getTransport(),
   redact: {
     paths: [

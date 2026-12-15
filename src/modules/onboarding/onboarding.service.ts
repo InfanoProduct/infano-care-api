@@ -1,3 +1,5 @@
+import type { Request } from "express";
+import { lockFamily, account } from "../family/family.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { computeAge, computeContentTier } from "../auth/auth.service.js";
@@ -205,90 +207,34 @@ export class OnboardingService {
   }
 
   // ── NEW FLOW: Parent & Daughter Onboarding ──────────────────────────────────
-  static async saveParentConsent(userId: string, data: {
-    consentGuardian: boolean;
-    consentChildData: boolean;
-    consentAnalytics?: boolean;
-    parentName?: string;
-  }) {
-    if (!data.consentGuardian || !data.consentChildData) {
-      throw new AppError("Required parental consents must be accepted.", 400);
-    }
-
-    if (data.parentName && data.parentName.trim()) {
-      await prisma.profile.upsert({
-        where: { userId },
-        create: { userId, displayName: data.parentName.trim() },
-        update: { displayName: data.parentName.trim() },
-      });
-    }
-
-    const user = await prisma.user.update({
-      where: { id: userId },
-      data: {
-        parentConsent: true,
-        privacyAcceptedAt: new Date(),
-        termsAcceptedAt: new Date(),
-        marketingOptIn: Boolean(data.consentAnalytics),
-        onboardingStep: 2,
-      },
-    });
-
-    return { success: true, onboardingStep: user.onboardingStep };
-  }
-
-  static async saveDaughterProfile(userId: string, data: {
+  static async saveDaughterProfile(req: Request, userId: string, data: {
     name: string;
     age: string;
-    periodStatus?: string;
-    worries?: string[];
   }) {
-    if (!data.name || !data.name.trim()) {
+    if (typeof data?.age !== "string" || !["9-11", "12-14", "15-17"].includes(data.age)) {
+      throw new AppError("Choose a valid learner age.", 400);
+    }
+    if (typeof data.name !== "string" || !data.name.trim()) {
       throw new AppError("Daughter's name is required.", 400);
     }
 
-    let learner = await prisma.learnerProfile.findFirst({
-      where: { parentId: userId },
-    });
-
-    const firstProfile = !learner;
-    if (learner) {
-      learner = await prisma.learnerProfile.update({
-        where: { id: learner.id },
-        data: {
-          name: data.name.trim(),
-          age: data.age || "11",
-          periodStatus: data.periodStatus || null,
-          worries: data.worries || [],
-        },
+    return prisma.$transaction(async tx => {
+      const {user,authority:a} = await lockFamily(req,tx);
+      if (!a || user.onboardingStep !== 2 || a.learnerIds.length || await tx.learnerProfile.count({where:{parentId:userId}}))
+        throw new AppError("Profile already created. Reload onboarding.",409);
+      const learner = await tx.learnerProfile.create({
+        data:{parentId:userId,name:data.name.trim(),age:data.age},
+        select:{id:true,name:true,age:true}
       });
-    } else {
-      learner = await prisma.learnerProfile.create({
-        data: {
-          parentId: userId,
-          name: data.name.trim(),
-          age: data.age || "11",
-          periodStatus: data.periodStatus || null,
-          worries: data.worries || [],
-          flowersCount: 0,
-          petalsCount: 0,
-          streakDays: 1,
-        },
-      });
-    }
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        onboardingStep: 3,
-        ...(firstProfile ? { onboardingCompletedAt: null, accountStatus: "PENDING_SETUP" as const } : {}),
-      },
+      await tx.familyAuthority.update({where:{userId},data:{learnerIds:[learner.id]}});
+      await tx.familyConsentEvent.create({data:{actorId:userId,learnerId:learner.id,purpose:"child",
+        action:"bind",version:a.version!,locale:a.locale!,reference:a.grantId!,notice:{}}});
+      await tx.user.update({where:{id:userId},data:{onboardingStep:3}});
+      return {success:true,learner,onboardingStep:3};
     });
-
-    return { success: true, learner, onboardingStep: 3 };
   }
 
-  static async saveParentSpace(userId: string, data: {
+  static async saveParentSpace(req: Request, userId: string, data: {
     parentPin?: string;
     learningStyle?: string;
     whatsappWeeklySummary?: boolean;
@@ -296,6 +242,7 @@ export class OnboardingService {
     whatsappNudgeTime?: string;
   }) {
     const user = await prisma.$transaction(async (tx) => {
+      await lockFamily(req,tx);
       const setup = {
         id: userId,
         accountStatus: "PENDING_SETUP" as const,
@@ -318,8 +265,8 @@ export class OnboardingService {
         data: {
           ...(newPin ? { parentPin: newPin } : {}),
           learningStyle: data.learningStyle || "side_by_side",
-          whatsappWeeklySummary: data.whatsappWeeklySummary ?? true,
-          whatsappLessonNudge: data.whatsappLessonNudge ?? true,
+          whatsappWeeklySummary: false,
+          whatsappLessonNudge: false,
           whatsappNudgeTime: data.whatsappNudgeTime || "6:30 PM",
           accountStatus: "ACTIVE",
           onboardingStep: 4,
@@ -329,7 +276,7 @@ export class OnboardingService {
       if (!saved.count) throw new AppError("Parent setup has changed. Refresh and try again.", 409);
       return tx.user.findUniqueOrThrow({
         where: { id: userId },
-        include: { learners: true, profile: true },
+        include: { learners: {select:{id:true,name:true,age:true}}, profile: true },
       });
     });
 
@@ -368,6 +315,7 @@ export class OnboardingService {
     const learners = await prisma.learnerProfile.findMany({
       where: { parentId: userId },
       orderBy: { createdAt: "asc" },
+          select: {id:true,name:true,age:true,avatar:true},
     });
     return { learners };
   }
@@ -429,7 +377,8 @@ export class OnboardingService {
     return { success: true, message: "Parent PIN has been reset successfully." };
   }
 
-  static async getOnboardingStatus(userId: string) {
+  static async getOnboardingStatus(req: Request, userId: string) {
+    if (!(await account(req)).granted) return {success:true,onboardingStep:1,parentConsent:false,isOnboardingCompleted:false,learners:[]};
     const user = await prisma.user.findUnique({
       where: { id: userId },
       select: {
@@ -446,6 +395,7 @@ export class OnboardingService {
         whatsappNudgeTime: true,
         learners: {
           orderBy: { createdAt: "asc" },
+          select: {id:true,name:true,age:true,avatar:true},
         },
         profile: {
           select: { displayName: true },
@@ -467,8 +417,8 @@ export class OnboardingService {
       parentConsent: Boolean(user.parentConsent),
       hasParentPin: Boolean(user.parentPin),
       learningStyle: user.learningStyle || "side_by_side",
-      whatsappWeeklySummary: user.whatsappWeeklySummary ?? true,
-      whatsappLessonNudge: user.whatsappLessonNudge ?? true,
+      whatsappWeeklySummary: user.whatsappWeeklySummary ?? false,
+      whatsappLessonNudge: user.whatsappLessonNudge ?? false,
       whatsappNudgeTime: user.whatsappNudgeTime || "6:30 PM",
       learners: user.learners || [],
       parentName: user.profile?.displayName || "Parent",

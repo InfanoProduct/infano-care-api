@@ -16,8 +16,6 @@ export class TrackerService {
     if (d.getUTCHours() >= 12) d.setUTCDate(d.getUTCDate() + 1);
     const logDate = new Date(d.toISOString().split('T')[0] + 'T00:00:00.000Z');
 
-    console.log(`[Tracker] Logging daily for User: ${userId}, Date: ${logDate.toISOString()}`);
-    console.log(`[Tracker] Details: ${JSON.stringify(details, null, 2)}`);
     // 1. Handle Note Encryption (AES-256-GCM)
     let noteCiphertext: string | null = null;
     let noteIv: string | null = null;
@@ -195,7 +193,6 @@ export class TrackerService {
       }
     }
 
-    console.log(`[Tracker] 🔄 Period Range Update: User ${userId}, ${start.toISOString()} -> ${end.toISOString()}, isNew=${!nearestRecord}`);
 
     await prisma.$transaction(async (tx) => {
       const periodDurationDays =
@@ -296,7 +293,7 @@ export class TrackerService {
         const { QuestService } = await import("../quest/quest.service.js");
         await QuestService.evaluateCompletion(userId, { type: "period_start_marked" });
       } catch (e) {
-        console.error("[TRACKER] Failed to trigger quest completion for period start:", e);
+        console.error("[TRACKER] Failed to trigger quest completion for period start");
       }
     }
 
@@ -305,7 +302,7 @@ export class TrackerService {
         const { QuestService } = await import("../quest/quest.service.js");
         await QuestService.evaluateCompletion(userId, { type: "period_end_marked" });
       } catch (e) {
-        console.error("[TRACKER] Failed to trigger quest completion for period end:", e);
+        console.error("[TRACKER] Failed to trigger quest completion for period end");
       }
     }
 
@@ -390,7 +387,6 @@ export class TrackerService {
    * Derives average cycle length and period duration from historical records.
    */
   private static async recalculateBaselines(userId: string) {
-    console.log(`[Tracker] Recalculating baselines for User: ${userId}`);
     
     const completedRecords = await (prisma as any).cycleRecord.findMany({
       where: { userId, isComplete: true },
@@ -435,7 +431,6 @@ export class TrackerService {
             coefficientOfVar: avgCycleLength > 0 ? (stdCycleLength / avgCycleLength) * 100 : 0,
           },
         });
-        console.log(`[Tracker] Updated avgCycleLength to consistent average: ${avgCycleLength}`);
         return;
       }
     }
@@ -447,7 +442,6 @@ export class TrackerService {
         avgPeriodDuration,
       },
     });
-    console.log(`[Tracker] Retaining onboarding avgCycleLength. Updated period duration to: ${avgPeriodDuration}`);
   }
   static async getLogs(userId: string, from?: string, to?: string) {
     const logs = await prisma.cycleLog.findMany({
@@ -549,7 +543,7 @@ export class TrackerService {
     try {
       await QuestService.evaluateCompletion(userId, { type: "cycle_setup_completed" });
     } catch (e) {
-      console.error("[TRACKER] Failed to trigger quest completion for setup:", e);
+      console.error("[TRACKER] Failed to trigger quest completion for setup");
     }
 
     return profile;

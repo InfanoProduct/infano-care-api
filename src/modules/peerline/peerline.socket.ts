@@ -1,3 +1,4 @@
+import { canJoinRoom } from "../../common/middleware/socket-rooms.js";
 import { Namespace, Server, Socket } from 'socket.io';
 import { logger } from '../../config/logger.js';
 import { PeerLineService } from './peerline.service.js';
@@ -41,6 +42,7 @@ export function setupPeerLineSocket(serverIo: Server) {
     });
 
     socket.on('subscribe_mentor_updates', async () => {
+      if (socket.data.role !== 'PEER') return;
       socket.join('mentor_updates');
       logger.info({ socketId: socket.id }, 'Socket joined mentor_updates channel');
       // Send initial pending requests count
@@ -58,7 +60,8 @@ export function setupPeerLineSocket(serverIo: Server) {
     });
 
     // Subscribe to a chat connection room (teen-peer pair)
-    socket.on('subscribe_session', (connectionId: string) => {
+    socket.on('subscribe_session', async (connectionId: string) => {
+      if (!(await canJoinRoom('peer',connectionId,userId))) return;
       socket.join(`session_${connectionId}`);
       logger.info({ socketId: socket.id, connectionId }, 'Socket joined connection channel');
     });
@@ -66,6 +69,7 @@ export function setupPeerLineSocket(serverIo: Server) {
     socket.on('read_messages', async (data: { sessionId: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("peer",data?.sessionId,uid))) return;
         await getPeerLineService().markAsRead(uid, data.sessionId);
         nsp.to(`session_${data.sessionId}`).emit('messages_read', {
           type: 'messages_read',
@@ -73,7 +77,7 @@ export function setupPeerLineSocket(serverIo: Server) {
           readerId: uid,
         });
       } catch (err) {
-        logger.error({ err, data }, 'Failed to mark peerline messages as read via socket');
+        logger.error( 'Failed to mark peerline messages as read via socket');
       }
     });
 
@@ -93,7 +97,8 @@ export function setupPeerLineSocket(serverIo: Server) {
     }) => {
       try {
         const uid = (socket as any).userId;
-        logger.info({ uid, data }, 'Received send_message on socket');
+        if (!(await canJoinRoom("peer",data?.sessionId,uid))) return;
+        if (data.mediaUrl || (data.messageType && data.messageType!=='TEXT')) return;
         const message = await getPeerLineService().createMessage(
           uid, data.sessionId, data.content, data.senderRole, data.messageType, data.mediaUrl
         );
@@ -137,13 +142,14 @@ export function setupPeerLineSocket(serverIo: Server) {
         if (error.message === 'PII_BLOCKED') {
           socket.emit('error', { type: 'PII_BLOCKED', message: "For safety, let's keep our conversations here in PeerLine." });
         } else {
-          logger.error({ error, data }, 'Failed to process message');
+          logger.error( 'Failed to process message');
           socket.emit('error', { type: 'MESSAGE_ERROR', message: error.message || 'Failed to send message' });
         }
       }
     });
 
-    socket.on('typing_indicator', (data: { sessionId: string; isTyping: boolean; senderRole: string }) => {
+    socket.on('typing_indicator', async (data: { sessionId: string; isTyping: boolean; senderRole: string }) => {
+      if (!(await canJoinRoom('peer',data?.sessionId,userId))) return;
       socket.to(`session_${data.sessionId}`).emit('peer_typing', {
         isTyping: data.isTyping,
         senderRole: data.senderRole,
@@ -153,13 +159,14 @@ export function setupPeerLineSocket(serverIo: Server) {
     socket.on('delete_message', async (data: { sessionId: string; messageId: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("peer",data?.sessionId,uid))) return;
         await getPeerLineService().deleteMessage(uid, data.messageId);
         nsp.to(`session_${data.sessionId}`).emit('message_deleted', {
           messageId: data.messageId,
           sessionId: data.sessionId,
         });
       } catch (error) {
-        logger.error({ error, data }, 'Failed to delete message via socket');
+        logger.error( 'Failed to delete message via socket');
       }
     });
   });

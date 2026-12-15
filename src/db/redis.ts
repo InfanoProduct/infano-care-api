@@ -41,8 +41,21 @@ class MockRedis {
     return item.value;
   }
 
-  async del(key: string): Promise<number> {
-    return this.store.delete(key) ? 1 : 0;
+  async del(...keys: string[]): Promise<number> {
+    return keys.filter(key=>this.store.delete(key)).length;
+  }
+
+  multi() {
+    const steps: Array<()=>Promise<unknown>> = [];
+    const batch = {
+      del: (key:string) => { steps.push(()=>this.del(key)); return batch; },
+      setex: (key:string, seconds:number, value:string) => {
+        steps.push(()=>this.setex(key,seconds,value));
+        return batch;
+      },
+      exec: () => Promise.all(steps.map(step=>step())),
+    };
+    return batch;
   }
 
   on(event: string, callback: any) {
@@ -53,6 +66,7 @@ class MockRedis {
 
   // Add other methods as needed to satisfy the type or usage
   status = "ready";
+  async ping() { return "PONG"; }
   async connect() { return; }
   async disconnect() { return; }
 }
@@ -60,6 +74,13 @@ class MockRedis {
 const globalForRedis = globalThis as unknown as { redis: any | undefined };
 
 function createRedisInstance() {
+  if (process.env.NODE_ENV === "production") {
+    const url = process.env.REDIS_URL;
+    if (!url || url === "memory") throw new Error("Production requires a shared Redis service.");
+    const client = new Redis(url,{lazyConnect:true,maxRetriesPerRequest:1,connectTimeout:5000,commandTimeout:3000});
+    client.on("error",()=>logger.warn("Shared Redis is unavailable"));
+    return client;
+  }
   const isMemoryMode = process.env.REDIS_URL === "memory" || process.env.NODE_ENV === "test";
   let client: any;
   let useFallback = isMemoryMode;
@@ -100,6 +121,7 @@ function createRedisInstance() {
     get: (_, prop: string) => {
       const activeClient = useFallback ? mock : (client || mock);
       
+      if (prop === "multi") return activeClient.multi.bind(activeClient);
       if (prop === "status") return activeClient.status;
       if (prop === "on") return activeClient.on?.bind(activeClient);
 

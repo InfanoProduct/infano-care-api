@@ -59,7 +59,7 @@ router.post("/otp/verify",        otpVerifyLimiter, AuthController.verifyOtp);
 router.post("/otp/send-email",    otpLimiter,       AuthController.sendEmailOtp);
 router.post("/otp/verify-email",  otpVerifyLimiter, AuthController.verifyEmailOtp);
 router.post("/login",             AuthController.login);
-router.post("/admin/login",       AuthController.adminLogin);
+router.post("/admin/login", rateLimit({windowMs:15*60000,limit:20,skipSuccessfulRequests:true}), AuthController.adminLogin);
 router.post("/refresh",           AuthController.refresh);
 
 router.post("/check-user",             AuthController.checkUser);

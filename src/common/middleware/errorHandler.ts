@@ -1,8 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { ZodError } from "zod";
 import { logger } from "../../config/logger.js";
-import fs from "fs";
-import path from "path";
 
 export class AppError extends Error {
   public statusCode: number;
@@ -19,13 +17,7 @@ export const errorHandler = (
   res: Response,
   next: NextFunction,
 ) => {
-  logger.error(err);
-  try {
-    const logPath = path.join(process.cwd(), "server-errors.log");
-    fs.appendFileSync(logPath, `${new Date().toISOString()} - ERROR: ${err.message}\n${err.stack}\n\n`);
-  } catch (e) {
-    // ignore
-  }
+  logger.error({ statusCode: err.statusCode || (err instanceof ZodError ? 400 : 500) }, "API request failed");
 
   if (err instanceof AppError) {
     return res.status(err.statusCode).json({ 
@@ -54,6 +46,10 @@ export const errorHandler = (
     return res.status(400).json({ error: "Malformed JSON in request body" });
   }
 
+  if (err.type==="entity.too.large" || err.code==="LIMIT_FILE_SIZE" || err.code==="LIMIT_FIELD_VALUE") {
+    return res.status(413).json({error:"Request exceeds the permitted size."});
+  }
+  if (err.type==="encoding.unsupported") return res.status(415).json({error:"Unsupported request encoding."});
   const statusCode = err.statusCode || 500;
   let message = err.message;
 
@@ -85,8 +81,5 @@ export const errorHandler = (
     message = "Internal Server Error";
   }
 
-  res.status(statusCode).json({ 
-    error: message,
-    details: err.details
-  });
+  res.status(statusCode).json({ error: message });
 };

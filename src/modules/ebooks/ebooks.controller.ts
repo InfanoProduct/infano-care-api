@@ -1,3 +1,4 @@
+import { parentReadingState } from "./reader-privacy.js";
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { EbooksService } from "./ebooks.service.js";
@@ -30,7 +31,7 @@ export class EbooksController {
         res.json({ ...data, ebooks: data.ebooks.map(({ state, ...book }) => ({
           ...book,
           badgesEarned: [],
-          state: state ? { read: state.read } : null,
+          state: parentReadingState(state),
         })) });
         return;
       }

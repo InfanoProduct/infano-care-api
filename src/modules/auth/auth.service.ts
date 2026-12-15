@@ -94,13 +94,13 @@ function signRefreshToken(payload: object, jti: string, sid = jti): string {
 export class AuthService {
   // ── 1. Send OTP ─────────────────────────────────────────────────────────────
   static async sendOtp(phone: string, appHash?: string): Promise<{ autoLogin?: any } | void> {
-    logger.info({ phone, appHash }, "[AUTH] sendOtp request received");
+    logger.info("[AUTH] sendOtp request received");
 
     // 1. Validation and Normalization
     const finalPhone = normalizePhone(phone);
     const pattern = /^\+(91\d{10}|1\d{10}|44\d{10,11}|65\d{8}|971\d{9}|61\d{9})$/;
     if (!pattern.test(finalPhone)) {
-      logger.warn({ phone, finalPhone }, "[AUTH] Invalid phone number pattern");
+      logger.warn("[AUTH] Invalid phone number pattern");
       throw new AppError("Invalid phone number, please try again", 400);
     }
 
@@ -112,12 +112,12 @@ export class AuthService {
 
     // We no longer throw error if user not found, 
     // to allow new users to register.
-    logger.debug({ phone: finalPhone, userStatus: user?.accountStatus, isTest: user?.isTestNumber }, "[AUTH] User lookup result");
+    logger.debug("[AUTH] User lookup result");
 
     // 3. Rule 2: Test Number -> Bypass SMS send and set default OTP to 0000
     const isTest = user?.isTestNumber === true;
     if (isTest) {
-      logger.info({ phone: finalPhone }, "[AUTH] Test number detected - bypassing SMS send, setting default OTP to 0000");
+      logger.info("[AUTH] Test number detected");
       await redis.setex(`otp:${finalPhone}`, OTP_TTL_SECONDS, hashOtp("0000"));
       return;
     }
@@ -184,7 +184,7 @@ export class AuthService {
     // Also store in Redis cache for 'mock' fallback if needed
     await redis.setex(`otp:${finalPhone}`, OTP_TTL_SECONDS, hashOtp(otp));
 
-    logger.info({ phone: finalPhone }, "OTP sent successfully");
+    logger.info("OTP sent successfully");
   }
 
   // ── 2. Verify OTP ───────────────────────────────────────────────────────────
@@ -209,20 +209,7 @@ export class AuthService {
         parentPin: true,
         parentConsent: true,
         learningStyle: true,
-        learners: {
-          select: {
-            id: true,
-            name: true,
-            age: true,
-            periodStatus: true,
-            worries: true,
-            flowersCount: true,
-            petalsCount: true,
-            streakDays: true,
-            completedLessons: true,
-            lastActiveAt: true
-          }
-        },
+        learners: {select:{id:true},take:1},
         peerApplication: { select: { status: true } },
         profile: { select: { displayName: true, pronouns: true, totalPoints: true, totalCoins: true, avatarUrl: true } }
       }
@@ -254,7 +241,7 @@ export class AuthService {
         await recordVerifyFailure();
         throw new AppError("Invalid OTP. Please try again.", 400);
       }
-      logger.info({ phone: finalPhone }, "[AUTH] Test number verified with 0000");
+      logger.info("[AUTH] Test number verified");
     } else if (process.env.SMS_PROVIDER === "mock") {
       const storedHash = await redis.get(`otp:${finalPhone}`);
       if (!storedHash || storedHash !== hashOtp(otp)) {
@@ -322,7 +309,7 @@ export class AuthService {
           parentPin: true,
           parentConsent: true,
           learningStyle: true,
-          learners: true,
+          learners: {select:{id:true},take:1},
           profile: true
         }
       });
@@ -381,7 +368,7 @@ export class AuthService {
       role: finalUser.role,
       userId: finalUser.id,
       hasParentPin: Boolean(finalUser.parentPin),
-      learners: finalUser.learners || [],
+      learners: [],
       peerApplicationStatus: finalUser.peerApplication?.status || 'none',
       profile: finalUser.profile ?? null,
       contentTier: finalUser.contentTier ?? null
@@ -391,7 +378,7 @@ export class AuthService {
   // ── 1b. Send Email OTP (International / Email flow) ────────────────────────
   static async sendEmailOtp(email: string): Promise<void> {
     const finalEmail = email.trim().toLowerCase();
-    logger.info({ email: finalEmail }, "[AUTH] sendEmailOtp request received");
+    logger.info("[AUTH] sendEmailOtp request received");
 
     // Rate limiting via Redis (max 5 requests per 15 min window)
     const rateKey = `otp:email:rate:${finalEmail}`;
@@ -409,17 +396,17 @@ export class AuthService {
     try {
       await sendAuthOtpEmail(finalEmail, otp);
     } catch (err: any) {
-      logger.error({ err, email: finalEmail }, "[AUTH] Failed to send email OTP");
+      logger.error("[AUTH] Failed to send email OTP");
       throw new AppError("Failed to send verification code to email. Please check your email address and try again.", 500);
     }
 
-    logger.info({ email: finalEmail }, "[AUTH] Email OTP sent successfully");
+    logger.info("[AUTH] Email OTP sent successfully");
   }
 
   // ── 2b. Verify Email OTP ──────────────────────────────────────────────────
   static async verifyEmailOtp(email: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
     const finalEmail = email.trim().toLowerCase();
-    logger.info({ email: finalEmail }, "[AUTH] verifyEmailOtp request received");
+    logger.info("[AUTH] verifyEmailOtp request received");
 
     const storedHash = await redis.get(`otp:email:${finalEmail}`);
     if (!storedHash || storedHash !== hashOtp(otp)) {
@@ -568,6 +555,7 @@ export class AuthService {
     }
 
     const { jti, sub } = payload;
+    if (await redis.get("revoked-session:"+(payload.sid ?? jti))) throw new AppError("Session revoked.",401);
     const stored = await redis.get(`rt:${jti}`);
     if (!stored) throw new AppError("Refresh token revoked.", 401);
 
@@ -584,7 +572,7 @@ export class AuthService {
         peerApplication: { select: { status: true } }
       }
     });
-    if (!user) throw new AppError("User not found.", 404);
+    if (!user || user.accountStatus==="SUSPENDED" || user.accountStatus==="DELETED") throw new AppError("Account unavailable.",401);
 
     const newJti = crypto.randomUUID();
     const tokenPayloadBase = {
@@ -612,8 +600,9 @@ export class AuthService {
   static async logout(refreshToken: string) {
     try {
       const payload: any = jwt.verify(refreshToken, JWT_REFRESH_SECRET);
+      await redis.setex("revoked-session:"+(payload.sid ?? payload.jti),30*24*60*60,"1");
       await redis.del(`rt:${payload.jti}`);
-      await redis.del(`parent-access:${payload.sid ?? payload.jti}`);
+      await redis.del(`parent-access:${payload.sid ?? payload.jti}`, `family-learner:${payload.sid ?? payload.jti}`);
     } catch {
       // Already expired — treat as success
     }
@@ -625,29 +614,30 @@ export class AuthService {
     username = username.trim().toLowerCase();
     password = password.trim();
 
-    logger.info({ username, passwordLength: password.length }, "[AUTH] adminLogin attempt");
+    logger.info("[AUTH] adminLogin attempt");
 
     const user = await prisma.user.findFirst({
       where: { username: { equals: username, mode: 'insensitive' } },
     });
 
     const allowedRoles = ["ADMIN", "EXPERT", "OPS_MANAGER", "SCHOOL_COORDINATOR"];
-    if (!user || !user.role || !allowedRoles.includes(user.role) || !user.password) {
-      logger.warn({ username, role: user?.role }, "[AUTH] Login failed: Invalid credentials or insufficient role");
+    if (!user || user.accountStatus==="SUSPENDED" || user.accountStatus==="DELETED" ||
+        !user.role || !allowedRoles.includes(user.role) || !user.password) {
+      logger.warn("[AUTH] Login failed: Invalid credentials or insufficient role");
       throw new AppError("Invalid username or password.", 401);
     }
 
     // Enforce 24-hour expiry on coordinator temporary passwords
     if (user.role === "SCHOOL_COORDINATOR" && user.accountStatus === "PENDING_SETUP") {
       if (user.tempPasswordExpiresAt && new Date() > user.tempPasswordExpiresAt) {
-        logger.warn({ username }, "[AUTH] Login failed: Temporary password expired");
+        logger.warn("[AUTH] Login failed: Temporary password expired");
         throw new AppError("Your temporary password has expired (24h limit). Please request a reset.", 403);
       }
     }
 
     const isMatch = await bcrypt.compare(password, user.password);
     if (!isMatch) {
-      logger.warn({ username }, "[AUTH] Admin login failed: Password mismatch");
+      logger.warn("[AUTH] Admin login failed: Password mismatch");
       throw new AppError("Invalid username or password.", 401);
     }
 

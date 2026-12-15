@@ -230,7 +230,7 @@ export class JournalService {
       await QuestService.evaluateCompletion(userId, { type: "journal_entry_created" });
       await QuestService.evaluateCompletion(userId, { type: "reflection_added" });
     } catch (e) {
-      console.error("[JOURNAL] Quest evaluation failed:", e);
+      console.error("[JOURNAL] Quest evaluation failed");
     }
 
     // Real-time parent notification on suicide / self-harm distress in journal
@@ -576,7 +576,7 @@ export class JournalService {
       const { QuestService } = await import("../quest/quest.service.js");
       await QuestService.evaluateCompletion(userId, { type: "journal_entry_created" });
     } catch (e) {
-      console.error("[JOURNAL] Quest evaluation failed on share:", e);
+      console.error("[JOURNAL] Quest evaluation failed on share");
     }
 
     return { success: true, postId: post.id, circleId: targetCircleId };

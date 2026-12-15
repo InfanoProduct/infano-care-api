@@ -84,7 +84,7 @@ export class SafetyService {
         data: { consentSentAt: new Date() }
       });
     } catch (e: any) {
-      logger.error(`Failed to send contact notification SMS to ${data.phone}: ${e.message}`);
+      logger.error("Failed to send contact notification SMS");
     }
 
     return contact;
@@ -198,7 +198,7 @@ export class SafetyService {
       try {
         await smsProvider.sendAlert(contact.phone, message);
       } catch (e: any) {
-        logger.error(`Failed to send SOS SMS to ${contact.phone}: ${e.message}`);
+        logger.error("Failed to send SOS SMS");
       }
 
       // In-app notification if contact is a registered user
@@ -226,7 +226,7 @@ export class SafetyService {
           });
         }
       } catch (e: any) {
-        logger.error(`Failed to send SOS in-app notification to ${contact.phone}: ${e.message}`);
+        logger.error("Failed to send SOS in-app notification");
       }
     }
 
@@ -300,7 +300,7 @@ export class SafetyService {
         }
       }
     } catch (e: any) {
-      logger.error(`Failed to update notification history location: ${e.message}`);
+      logger.error("Failed to update notification history location");
     }
 
     return incident;
@@ -343,7 +343,7 @@ export class SafetyService {
       try {
         await smsProvider.sendAlert(contact.phone, message);
       } catch (e: any) {
-        logger.error(`Failed to send resolve SMS to ${contact.phone}: ${e.message}`);
+        logger.error("Failed to send resolve SMS");
       }
 
       try {
@@ -370,7 +370,7 @@ export class SafetyService {
           });
         }
       } catch (e: any) {
-        logger.error(`Failed to send resolve in-app notification to ${contact.phone}: ${e.message}`);
+        logger.error("Failed to send resolve in-app notification");
       }
     }
 

@@ -58,10 +58,9 @@ export const sendEmail = async (to: string, subject: string, html: string, text?
       html, // html body
     });
 
-    console.log(`Email sent successfully to ${to}: ${info.messageId}`);
     return info;
   } catch (error) {
-    console.error('Error sending email via SMTP:', error);
+    console.error('Error sending email via SMTP');
     throw error;
   }
 };

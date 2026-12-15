@@ -1,3 +1,4 @@
+import { AppError } from "../../common/middleware/errorHandler.js";
 import { prisma } from "../../db/client.js";
 import { logger } from "../../config/logger.js";
 import { ProgramsService } from "../programs/programs.service.js";
@@ -311,7 +312,9 @@ export class ExpertService {
     }
   }
 
-  async getMessages(sessionId: string) {
+  async getMessages(sessionId: string, actorId:string) {
+    const participant = await prisma.expertChatSession.findFirst({where:{id:sessionId,OR:[{userId:actorId},{expertId:actorId}]},select:{id:true}});
+    if (!participant) throw new AppError("Session unavailable.",404);
     try {
       return await prisma.expertChatMessage.findMany({
         where: { sessionId },
@@ -365,6 +368,8 @@ export class ExpertService {
   }
 
   async saveMessage(sessionId: string, senderId: string, content: string) {
+    const participant = await prisma.expertChatSession.findFirst({where:{id:sessionId,OR:[{userId:senderId},{expertId:senderId}]},select:{id:true}});
+    if (!participant) throw new AppError("Session unavailable.",404);
     try {
       const message = await prisma.expertChatMessage.create({
         data: {
@@ -393,7 +398,7 @@ export class ExpertService {
         if (recipient && recipient.fcmToken) {
           const payload = {
             title: senderName,
-            body: content,
+            body: "You have a new message in Expert Chat.",
             deepLink: `infano://expert/chat/${sessionId}`,
             data: {
               type: 'EXPERT_CHAT',

@@ -47,6 +47,7 @@ export class FriendsChatService {
     return prisma.friendMessage.updateMany({
       where: {
         matchId,
+        match:{OR:[{user:{userId}},{target:{userId}}]},
         senderId: { not: userId },
         isRead: false,
       },
@@ -106,7 +107,7 @@ export class FriendsChatService {
         if (recipientUser && recipientUser.fcmToken) {
           const payload = {
             title: senderName,
-            body: content,
+            body: "You have a new message.",
             deepLink: `infano://friends/chat/${matchId}`,
             data: {
               type: 'FRIENDS_CHAT',

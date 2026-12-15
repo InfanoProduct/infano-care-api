@@ -1,3 +1,4 @@
+import { withoutWorryClouds } from './reader-privacy.js';
 import { ProductType } from "@prisma/client";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
@@ -207,7 +208,7 @@ export class EbooksService {
           ])
         : [[], []];
 
-    const stateBySlug = new Map(states.map((s) => [s.bookSlug, s.state as Record<string, unknown>]));
+    const stateBySlug = new Map(states.map((s) => [s.bookSlug, withoutWorryClouds(s.state as Record<string, unknown>)]));
     const badgesBySlug = new Map<string, Array<{ badgeId: string; earnedAt: string }>>();
     for (const b of badges) {
       const list = badgesBySlug.get(b.bookSlug) || [];
@@ -269,7 +270,7 @@ export class EbooksService {
     return {
       hasAccess: true,
       learner: { id: learner.id, name: learner.name },
-      state: (record?.state as Record<string, unknown>) ?? {},
+      state: withoutWorryClouds((record?.state as Record<string, unknown>) ?? {}),
     };
   }
 
@@ -284,6 +285,7 @@ export class EbooksService {
       throw new AppError("Purchase required to save eBook progress", 403);
     }
 
+    const readerState = withoutWorryClouds(state);
     await prisma.$transaction([
       prisma.ebookReaderState.upsert({
         where: { learnerId_bookSlug: { learnerId: learner.id, bookSlug } },
@@ -291,10 +293,10 @@ export class EbooksService {
           userId,
           learnerId: learner.id,
           bookSlug,
-          state: state as any,
+          state: readerState as any,
         },
         update: {
-          state: state as any,
+          state: readerState as any,
         },
       }),
       prisma.learnerProfile.update({

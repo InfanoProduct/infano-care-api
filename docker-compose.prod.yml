@@ -4,7 +4,7 @@ services:
     container_name: infano-api-prod
     restart: always
     ports:
-      - "5000:4000"
+      - "127.0.0.1:5000:4000"
     # Unified environment management via .env file on the VPS
     env_file:
       - .env
@@ -18,7 +18,7 @@ services:
         max-size: "10m"
         max-file: "3"
     healthcheck:
-      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:4000/health || exit 1"]
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:4000/ready || exit 1"]
       interval: 30s
       timeout: 10s
       retries: 3

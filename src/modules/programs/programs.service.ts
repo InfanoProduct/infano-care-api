@@ -1,7 +1,7 @@
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import Razorpay from "razorpay";
-import crypto from "crypto";
+import { authenticSignature, matchesCapture } from "../shop/payment-integrity.js";
 import { env } from "../../config/env.js";
 
 const razorpay = new Razorpay({
@@ -352,7 +352,7 @@ export class ProgramsService {
       // Dispatch multi-channel enrollment notification (In-app, Push, Email)
       import("./session-notification.service.js").then(({ SessionNotificationService }) => {
         SessionNotificationService.notifyProgramEnrollment(enrollment.id).catch(err => {
-          console.error("Failed to dispatch program enrollment notifications:", err);
+          console.error("Failed to dispatch program enrollment notifications");
         });
       });
 
@@ -778,7 +778,7 @@ export class ProgramsService {
       // Dispatch multi-channel enrollment notification (In-app, Push, Email)
       import("./session-notification.service.js").then(({ SessionNotificationService }) => {
         SessionNotificationService.notifyProgramEnrollment(enrollment.id).catch(err => {
-          console.error("Failed to dispatch admin program enrollment notifications:", err);
+          console.error("Failed to dispatch admin program enrollment notifications");
         });
       });
 
@@ -888,7 +888,7 @@ export class ProgramsService {
     }
 
     const resolvedCurrency = (data.currency || (data.country === 'US' ? 'USD' : (data.country === 'UK' || data.country === 'GB') ? 'GBP' : 'INR')).toUpperCase();
-    const demoPrice = data.amount || (resolvedCurrency === 'USD' ? 1 : (resolvedCurrency === 'GBP' ? 1 : 9));
+    const demoPrice = (resolvedCurrency === 'USD' ? 1 : (resolvedCurrency === 'GBP' ? 1 : 9));
     let razorpayOrderId: string | null = null;
 
     if (env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET) {
@@ -905,10 +905,11 @@ export class ProgramsService {
         });
         razorpayOrderId = rpOrder.id;
       } catch (err) {
-        console.error("Razorpay order creation failed for demo session, using fallback:", err);
+        if (process.env.NODE_ENV === "production" || process.env.ENABLE_PAYMENT_SIMULATION !== "true") throw err;
         razorpayOrderId = `demo_mock_${Date.now()}`;
       }
     } else {
+      if (process.env.NODE_ENV === "production" || process.env.ENABLE_PAYMENT_SIMULATION !== "true") throw new AppError("Demo payment unavailable.",503);
       razorpayOrderId = `demo_mock_${Date.now()}`;
     }
 
@@ -969,27 +970,29 @@ export class ProgramsService {
       return { success: true, message: "Payment already verified", demo };
     }
 
-    const isMock = razorpayOrderId.startsWith("demo_mock_") || !env.RAZORPAY_KEY_SECRET;
-    if (!isMock && razorpayPaymentId && razorpaySignature) {
-      const body = razorpayOrderId + "|" + razorpayPaymentId;
-      const expectedSignature = crypto
-        .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
-        .update(body.toString())
-        .digest("hex");
-
-      if (expectedSignature !== razorpaySignature) {
-        throw new AppError("Invalid payment signature", 400);
-      }
+    const isMock = razorpayOrderId.startsWith("demo_mock_") && process.env.NODE_ENV !== "production" &&
+      process.env.ENABLE_PAYMENT_SIMULATION === "true";
+    if (!isMock) {
+      if (!razorpayPaymentId || !razorpaySignature || !authenticSignature(env.RAZORPAY_KEY_SECRET,
+          razorpayOrderId + "|" + razorpayPaymentId,razorpaySignature)) throw new AppError("Invalid payment signature.",401);
+      const payment = await razorpay.payments.fetch(razorpayPaymentId);
+      if (!matchesCapture(payment,{orderId:razorpayOrderId,paymentId:razorpayPaymentId,
+        amount:Math.round(demo.amount*100),currency:demo.currency})) throw new AppError("Demo payment is awaiting confirmation.",409);
     }
-
-    const updatedDemo = await prisma.demoSession.update({
-      where: { id: demo.id },
+    const claimed = await prisma.demoSession.updateMany({
+      where: { id: demo.id, paymentStatus: "PENDING" },
       data: {
         paymentStatus: "COMPLETED",
         razorpayPaymentId: razorpayPaymentId || `pay_mock_${Date.now()}`,
         razorpaySignature: razorpaySignature || "mock_signature"
       }
     });
+
+    const updatedDemo = await prisma.demoSession.findUniqueOrThrow({where:{id:demo.id}});
+    if (!claimed.count) {
+      if (updatedDemo.paymentStatus !== "COMPLETED") throw new AppError("Demo payment requires reconciliation.",409);
+      return {success:true,message:"Payment already verified",demo:updatedDemo};
+    }
 
     // Send confirmation email upon verified payment
     if (updatedDemo.email) {
@@ -1030,14 +1033,14 @@ export class ProgramsService {
           }))
         });
       } catch (emailErr) {
-        console.error("Failed to send demo booking email confirmation:", emailErr);
+        console.error("Failed to send demo booking email confirmation");
       }
     }
 
     // Dispatch In-App & Push notifications
     import("./session-notification.service.js").then(({ SessionNotificationService }) => {
       SessionNotificationService.notifyDemoSessionBooked(updatedDemo.id).catch(err => {
-        console.error("Failed to dispatch demo booking notifications:", err);
+        console.error("Failed to dispatch demo booking notifications");
       });
     });
 
@@ -1092,7 +1095,7 @@ export class ProgramsService {
         if (u.phone) allPhones.push(u.phone);
       });
     } catch (err) {
-      console.error("Failed to query parent links for demo sessions:", err);
+      console.error("Failed to query parent links for demo sessions");
     }
 
     const { normalizePhone } = await import("../../common/utils/phone.js");

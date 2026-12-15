@@ -1,3 +1,4 @@
+import { issueTrackingKey } from "./workflow.js";
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { prisma } from "../../db/client.js";
@@ -51,6 +52,7 @@ const adminUpdateSchema = z.object({
   priority: z.enum(["LOW", "NORMAL", "HIGH", "URGENT"]).optional(),
   assignedToId: z.string().nullable().optional(),
   assignedToName: z.string().nullable().optional(),
+  acknowledge: z.literal(true).optional(),
   tags: z.array(z.string()).optional(),
 });
 
@@ -82,15 +84,26 @@ export class SupportController {
         }
       }
 
+      const ownedOrder = userId && data.orderId ? await prisma.order.findFirst({
+        where:{id:data.orderId,userId},select:{id:true},
+      }) : null;
+      const {statusKey,trackingHash} = issueTrackingKey();
       const ticket = await SupportService.createTicket({
-        ...data,
+        source:data.source,
+        productCategory:data.productCategory,
+        category:data.category,
+        subject:data.subject,
+        description:data.description,
+        orderId:ownedOrder?.id,
+        orderCode:data.orderCode?.slice(0,80),
+        trackingHash,
         userId,
         customerName,
         customerEmail,
         customerPhone,
       });
 
-      res.status(201).json({ ticket });
+      res.set("Cache-Control","no-store").status(201).json({ticket:{id:ticket.id,ticketCode:ticket.ticketCode,status:ticket.status,statusKey}});
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res
@@ -104,13 +117,10 @@ export class SupportController {
   // Public lookup by ticketCode + email/phone
   static async lookupPublicTicket(req: Request, res: Response, next: NextFunction) {
     try {
-      const ticketCode = String(req.query.ticketCode || "");
-      const contact = String(req.query.contact || "");
-      if (!ticketCode || !contact) {
-        return res.status(400).json({ message: "ticketCode and contact are required." });
-      }
-      const ticket = await SupportService.lookupPublicTicket(ticketCode, contact);
-      res.json({ ticket });
+      const parsed = z.object({ticketCode:z.string().min(1).max(64),statusKey:z.string().trim().length(32)}).safeParse(req.body);
+      if (!parsed.success) return res.status(400).json({error:"Enter a ticket reference and tracking key."});
+      const ticket = await SupportService.lookupPublicTicket(parsed.data.ticketCode,parsed.data.statusKey);
+      res.set("Cache-Control","no-store").json({ticket});
     } catch (error) {
       next(error);
     }
@@ -171,6 +181,7 @@ export class SupportController {
   static async adminListTickets(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await SupportService.listAdminTickets({
+        restricted:res.locals.supportRestricted,
         source: req.query.source as string | undefined,
         productCategory: req.query.productCategory as string | undefined,
         status: req.query.status as string | undefined,
@@ -227,7 +238,7 @@ export class SupportController {
   static async adminUpdateTicket(req: Request, res: Response, next: NextFunction) {
     try {
       const parsed = adminUpdateSchema.parse(req.body);
-      const ticket = await SupportService.updateAdminTicket(req.params.id as string, parsed);
+      const ticket = await SupportService.updateAdminTicket(req.params.id as string, parsed, res.locals.supportActorId);
       res.json({ ticket });
     } catch (error) {
       if (error instanceof z.ZodError) {

@@ -63,7 +63,7 @@ router.post(
 router.post(
   "/:id/students/import",
   requireRole(["ADMIN", "OPS_MANAGER"]),
-  SchoolController.importStudents
+  (_req,res)=>res.status(503).json({error:"Student import is paused."})
 );
 
 // ─── Shared Routes (School Coordinator + Ops Manager + Admin) ─────────────────
@@ -79,7 +79,7 @@ router.get(
 router.get(
   "/:id/wellness-insights",
   requireRole(["ADMIN", "OPS_MANAGER", "SCHOOL_COORDINATOR"]),
-  SchoolController.getWellnessInsights
+  (_req,res)=>res.status(503).json({error:"School wellness reporting is paused."})
 );
 
 export default router;

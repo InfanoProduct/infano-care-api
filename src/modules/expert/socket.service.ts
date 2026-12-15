@@ -1,3 +1,4 @@
+import { canJoinRoom } from "../../common/middleware/socket-rooms.js";
 import { Server, Socket } from 'socket.io';
 import { ExpertService } from './expert.service.js';
 import { logger } from '../../config/logger.js';
@@ -13,13 +14,16 @@ export function setupExpertSocket(io: Server) {
     const userId = (socket as any).userId;
     logger.info({ userId, socketId: socket.id }, 'User connected to Expert Chat Socket');
 
-    socket.on('join_session', ({ sessionId }) => {
+    socket.on('join_session', async (data) => {
+      const sessionId=data?.sessionId;
+      if (!(await canJoinRoom('expert',sessionId,userId))) return;
       socket.join(sessionId);
       logger.info({ userId, sessionId }, 'User joined expert chat room');
     });
 
-    socket.on('send_message', async ({ sessionId, content }) => {
-      logger.info({ userId, sessionId, content }, 'Socket send_message received');
+    socket.on('send_message', async (data) => {
+      const {sessionId,content} = data ?? {};
+      if (typeof content!=='string' || content.length>5000 || !(await canJoinRoom('expert',sessionId,userId))) return;
       try {
         const message = await expertService.saveMessage(sessionId, userId, content);
         io.to(sessionId).emit('new_message', message);
@@ -29,7 +33,9 @@ export function setupExpertSocket(io: Server) {
       }
     });
 
-    socket.on('typing', ({ sessionId, isTyping }) => {
+    socket.on('typing', async (data) => {
+      const {sessionId,isTyping} = data ?? {};
+      if (typeof isTyping!=='boolean' || !(await canJoinRoom('expert',sessionId,userId))) return;
       socket.to(sessionId).emit('user_typing', { userId, isTyping });
     });
 

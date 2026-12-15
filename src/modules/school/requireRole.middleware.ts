@@ -17,14 +17,14 @@ export function requireRole(allowedRoles: string[]) {
       // Query database to fetch the exact role (highly secure, bypasses stale token state)
       const user = await prisma.user.findUnique({
         where: { id: userId },
-        select: { role: true },
+        select: { role: true,accountStatus:true },
       });
 
       if (!user) {
         return next(new AppError("User account not found.", 401));
       }
 
-      if (!user.role || !allowedRoles.includes(user.role)) {
+      if (user.accountStatus!=="ACTIVE" || !user.role || !allowedRoles.includes(user.role)) {
         return next(
           new AppError(
             `Forbidden: Access denied. Required role: ${allowedRoles.join(" or ")}. Your role is ${user.role}`,

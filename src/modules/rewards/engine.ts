@@ -146,6 +146,7 @@ const newId = (p: string) => (globalThis.crypto && 'randomUUID' in globalThis.cr
 function evaluateBadges(s: ChildRewardsState, now: string, out: LedgerEntry[]): string[] {
   const got: string[] = [];
   for (const b of BADGES) {
+    if (b.metric === 'diary.checkin_days' || b.metric === 'journal.entries') continue;
     if (s.earnedBadges[b.id] || !canEarn(s, b.offering)) continue;
     if ((s.metrics[b.metric] || 0) >= b.goal) {
       s.earnedBadges[b.id] = now; got.push(b.id);
@@ -212,7 +213,7 @@ export function walletSummary(s: ChildRewardsState): WalletSummary {
 }
 
 export function badgeProgress(s: ChildRewardsState): BadgeProgress[] {
-  return BADGES.map((b) => ({
+  return BADGES.filter((b) => s.earnedBadges[b.id] || (b.metric !== 'diary.checkin_days' && b.metric !== 'journal.entries')).map((b) => ({
     badge: b, goal: b.goal, have: Math.min(b.goal, s.metrics[b.metric] || 0), earned: !!s.earnedBadges[b.id], earnedAt: s.earnedBadges[b.id], available: canEarn(s, b.offering),
   }));
 }

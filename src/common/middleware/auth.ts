@@ -1,63 +1,34 @@
-import { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import type { Request, RequestHandler } from "express";
+import { isProd } from "../../config/env.js";
 import { AppError } from "./errorHandler.js";
+import { attachIdentity, bearerToken } from "./requireAuth.js";
+import { allowedOrigin } from "./request-security.js";
 
-export const authenticate = (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  let token: string | undefined;
-  
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    token = authHeader.split(" ")[1];
-  } else if (req.headers.cookie) {
-    const match = req.headers.cookie.match(/admin-token=([^;]+)/);
-    if (match) token = match[1];
+function requestToken(req: Request) {
+  const token = bearerToken(req);
+  if (token) return token;
+  const cookieToken = req.get("cookie")?.match(/(?:^|;\s*)admin-token=([^;]+)/)?.[1];
+  if (cookieToken && !["GET","HEAD","OPTIONS"].includes(req.method)) {
+    const origin = req.get("origin");
+    if ((isProd && !origin) || !allowedOrigin(origin)) {
+      throw new AppError("Authenticated request origin required.",403);
+    }
   }
+  return cookieToken;
+}
 
-  if (!token) {
-    return next(new AppError("Authentication required", 401));
-  }
-
-  const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
-
-  try {
-    const decoded = jwt.verify(token, JWT_ACCESS_SECRET) as any;
-    const userId = decoded.sub || decoded.id;
-    (req as any).user = { id: userId };
-    (req as any).userId = userId;
-    req.authSessionId = typeof decoded.sid === "string" ? decoded.sid : undefined;
-    (req as any).userRole = decoded.role || 'TEEN';
-    next();
-  } catch (error) {
-    next(new AppError("Invalid or expired token", 401));
-  }
+export const authenticate: RequestHandler = async (req,_res,next) => {
+  const token = requestToken(req);
+  if (!token) throw new AppError("Authentication required.",401);
+  await attachIdentity(req,token);
+  next();
 };
 
-export const optionalAuthenticate = (req: Request, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  let token: string | undefined;
-  
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    token = authHeader.split(" ")[1];
-  } else if (req.headers.cookie) {
-    const match = req.headers.cookie.match(/admin-token=([^;]+)/);
-    if (match) token = match[1];
+export const optionalAuthenticate: RequestHandler = async (req,_res,next) => {
+  const token = requestToken(req);
+  if (token) {
+    try { await attachIdentity(req,token); }
+    catch (error) { if (!(error instanceof AppError) || error.statusCode !== 401) throw error; }
   }
-
-  if (!token) {
-    return next();
-  }
-
-  const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
-
-  try {
-    const decoded = jwt.verify(token, JWT_ACCESS_SECRET) as any;
-    const userId = decoded.sub || decoded.id;
-    (req as any).user = { id: userId };
-    (req as any).userId = userId;
-    (req as any).userRole = decoded.role || 'TEEN';
-    next();
-  } catch (error) {
-    next();
-  }
+  next();
 };
-

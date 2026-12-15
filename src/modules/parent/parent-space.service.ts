@@ -18,7 +18,7 @@ export class ParentSpaceService {
       select: { phone: true },
     });
 
-    const [userOrders, courseEnrollments, programEnrollments, refunds, issueReports, learners] = await Promise.all([
+    const [userOrders, courseEnrollments, programEnrollments, refunds, issueReports] = await Promise.all([
       prisma.order.findMany({
         where: {
           userId,
@@ -50,11 +50,7 @@ export class ParentSpaceService {
         where: { userId },
         orderBy: { createdAt: "desc" },
       }),
-      prisma.learnerProfile.findMany({
-        where: { parentId: userId },
-        orderBy: { createdAt: "asc" },
-        select: { id: true, name: true, age: true },
-      }),
+
     ]);
 
     const guestOrders = user?.phone
@@ -101,7 +97,7 @@ export class ParentSpaceService {
       lmsEnrollments: courseEnrollments,
       programEnrollments,
       refunds,
-      learners,
+      learners: [],
     };
   }
 
@@ -288,7 +284,6 @@ export class ParentSpaceService {
             id: true,
             name: true,
             age: true,
-            periodStatus: true,
             completedLessons: true,
             createdAt: true,
           },
@@ -315,11 +310,7 @@ export class ParentSpaceService {
   ) {
     const userUpdates: any = {};
     if (data.email !== undefined) userUpdates.parentEmail = data.email;
-    if (data.whatsappWeeklySummary !== undefined) userUpdates.whatsappWeeklySummary = data.whatsappWeeklySummary;
-    if (data.whatsappLessonNudge !== undefined) userUpdates.whatsappLessonNudge = data.whatsappLessonNudge;
-    if (data.notifyOrderUpdates !== undefined) userUpdates.notifyOrderUpdates = data.notifyOrderUpdates;
-    if (data.marketingOptIn !== undefined) userUpdates.marketingOptIn = data.marketingOptIn;
-    if (data.improveCourseOptIn !== undefined) userUpdates.improveCourseOptIn = data.improveCourseOptIn;
+
     if (data.pinAskMode !== undefined) userUpdates.pinAskMode = data.pinAskMode;
     if (data.communityWaitlist !== undefined) userUpdates.communityWaitlist = data.communityWaitlist;
 
@@ -363,6 +354,7 @@ export class ParentSpaceService {
     learnerId: string,
     data: { name?: string; age?: string }
   ) {
+    if (data.age !== undefined && !["9-11","12-14","15-17"].includes(data.age)) throw new AppError("Choose an age band.",400);
     const learner = await prisma.learnerProfile.findUnique({ where: { id: learnerId } });
     if (!learner || learner.parentId !== userId) {
       throw new AppError("Learner profile not found.", 404);
@@ -390,50 +382,56 @@ export class ParentSpaceService {
 
   static async deleteLearnerProfile(userId: string, learnerId: string) {
     return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+      const authority = await tx.familyAuthority.findUnique({where:{userId}});
       const deleted = await tx.learnerProfile.deleteMany({ where: { id: learnerId, parentId: userId } });
-      if (!deleted.count) throw new AppError("Learner profile not found.", 404);
+      if (!deleted.count) {
+        const [existing] = await tx.$queryRaw<Array<{id:string}>>`
+          SELECT id FROM "DeletionJob" WHERE "subjectId"=${learnerId} AND "ownerId"=${userId}`;
+        if (!existing) throw new AppError("Learner profile not found.", 404);
+        const learners = await tx.learnerProfile.findMany({
+          where: { parentId: userId }, select: { id: true, name: true, age: true },
+        });
+        return { success: true, requestId: existing.id, status: "pending", learners };
+      }
 
       const learners = await tx.learnerProfile.findMany({
         where: { parentId: userId },
         orderBy: { createdAt: "asc" },
+        select: {id:true,name:true,age:true},
       });
+      if (authority?.grantId && authority.learnerIds.includes(learnerId)) {
+        await tx.familyConsentEvent.create({data:{actorId:userId,learnerId,purpose:"child",
+          action:"withdraw",version:authority.version!,locale:authority.locale!,
+          reference:authority.grantId,notice:{reason:"profile-removal"}}});
+        await tx.familyAuthority.update({where:{userId},data:{
+          learnerIds:authority.learnerIds.filter(id=>id!==learnerId),
+          ...(!learners.length ? {grantId:null,choices:{}} : {})
+        }});
+      }
       if (!learners.length) {
         await tx.user.update({
           where: { id: userId },
-          data: { accountStatus: "PENDING_SETUP", onboardingStep: 0, onboardingCompletedAt: null },
+          data: { parentConsent:false, notifyOrderUpdates:false, marketingOptIn:false, accountStatus: "PENDING_SETUP", onboardingStep: 1, onboardingCompletedAt: null },
         });
       }
-      return { success: true, learners };
+      const [job] = await tx.$queryRaw<Array<{id:string}>>`
+        SELECT id FROM "DeletionJob" WHERE "subjectId"=${learnerId} AND "ownerId"=${userId}`;
+      if (!job) throw new AppError("Deletion could not be queued.",503);
+      return {success:true,requestId:job.id,status:"pending",learners};
     }, { isolationLevel: "Serializable" });
   }
 
   static async submitConcern(userId: string, data: { message: string; learnerId?: string }) {
-    if (!data.message || data.message.trim().length < 5) {
+    if (typeof data.message !== "string" || data.message.trim().length < 5 || data.message.length > 5000) {
       throw new AppError("Please share a little more detail about your concern.", 400);
     }
-    const concern = await prisma.parentConcern.create({
-      data: {
-        userId,
-        learnerId: data.learnerId || null,
-        message: data.message.trim(),
-      },
-    });
-
-    try {
-      const user = await prisma.user.findUnique({
-        where: { id: userId },
-        include: { profile: { select: { displayName: true } } },
-      });
-      await SupportService.createTicketFromConcern(concern, {
-        displayName: user?.profile?.displayName || null,
-        email: user?.email || null,
-        phone: user?.phone || null,
-      });
-    } catch {
-      // Keep concern submission resilient
-    }
-
-    return concern;
+    if (data.learnerId && !(await prisma.learnerProfile.findFirst({
+      where:{id:data.learnerId,parentId:userId}, select:{id:true}
+    }))) throw new AppError("Learner not found.",404);
+    const ticket = await SupportService.createTicket({source:"PARENT_CONCERN",category:"SAFETY_CONCERN",
+      subject:"Parent safety concern",description:data.message.trim(),userId});
+    return {ticketCode:ticket.ticketCode,status:ticket.status};
   }
 }
 

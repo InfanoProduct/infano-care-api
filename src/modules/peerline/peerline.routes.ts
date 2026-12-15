@@ -1,7 +1,6 @@
 import { Router } from 'express';
 import { PeerLineController } from './peerline.controller.js';
 import { authenticate, optionalAuthenticate } from '../../common/middleware/auth.js';
-import { upload } from '../../common/middleware/upload.js';
 
 const router = Router();
 
@@ -36,7 +35,7 @@ router.post('/mentor/sessions/:sessionId/accept', authenticate, PeerLineControll
 router.get('/mentor/status', authenticate, PeerLineController.getStatus);
 router.get('/mentor/stats', authenticate, PeerLineController.getMentorStats);
 router.patch('/mentor/availability', authenticate, PeerLineController.updateMentorAvailability);
-router.post('/mentor/media', authenticate, upload.single('file'), PeerLineController.uploadMedia);
+router.post('/mentor/media', (_req,res)=>res.status(410).json({error:"Private media upload is paused."}));
 router.get('/mentor/search', authenticate, PeerLineController.getMentorsByTopics);
 router.post('/mentor/onboard', PeerLineController.onboardMentor);
 router.post('/mentor/apply', optionalAuthenticate, PeerLineController.applyToMentor);

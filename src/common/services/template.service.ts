@@ -33,7 +33,7 @@ export const compileEmailTemplate = async (templateName: string, data: Record<st
 
     return finalHtml;
   } catch (error) {
-    console.error(`Error compiling email template '${templateName}':`, error);
+    console.error("Error compiling email template");
     throw new Error(`Failed to compile email template ${templateName}`);
   }
 };

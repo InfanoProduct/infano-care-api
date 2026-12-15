@@ -164,7 +164,7 @@ export class AdminController {
         return res.status(400).json({ message: "No file uploaded" });
       }
 
-      const folder = (req.query.folder as string) || '';
+      const folder = typeof req.query.folder==='string' ? req.query.folder : 'assets';
 
       // Upload to local storage (includes optimization)
       const { filename, url } = await StorageService.uploadFile(req.file.path, folder);
@@ -172,7 +172,7 @@ export class AdminController {
       res.status(200).json({
         url,
         filename,
-        message: "File uploaded successfully to remote storage"
+        message: "Public image uploaded"
       });
     } catch (error) {
       next(error);
@@ -192,7 +192,6 @@ export class AdminController {
         isActive = val === 'true' || val === 'active';
       }
       
-      console.log(`[AdminController.getOrders] Raw query isActive:`, req.query.isActive, `-> Parsed isActive:`, isActive);
 
       const filters = {
         search: req.query.search as string,

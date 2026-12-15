@@ -237,7 +237,7 @@ export class BlogController {
         return res.status(400).json({ message: "No image file provided" });
       }
       
-      const folder = (req.query['folder'] as string) || 'blog';
+      const folder = 'blog';
       
       // Upload to local storage (includes optimization)
       const { filename, url } = await StorageService.uploadFile(req.file.path, folder);

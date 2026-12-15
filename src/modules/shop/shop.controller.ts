@@ -39,15 +39,10 @@ export class ShopController {
 
   static async createOrder(req: Request, res: Response, next: NextFunction) {
     try {
-      const order = await ShopService.createOrder(req.body);
+      const order = await ShopService.createOrder({...req.body,userId:req.userId});
       res.status(201).json(order);
-    } catch (error: any) {
-      console.error("[createOrder] Error:", error?.message, error?.statusCode, error?.error);
-      console.error("[createOrder] Full error:", JSON.stringify(error, null, 2));
-      res.status(error?.statusCode || 500).json({
-        message: error?.message || "Order creation failed",
-        details: error?.error?.description || error?.description || undefined,
-      });
+    } catch (error) {
+      next(error);
     }
   }
 
@@ -56,7 +51,7 @@ export class ShopController {
       const order = await ShopService.payWithCardDirect(req.body);
       res.status(200).json(order);
     } catch (error: any) {
-      console.error("[payWithCard] Error:", error?.message);
+      console.error("[payWithCard] Payment failed");
       res.status(error?.statusCode || 400).json({
         message: error?.message || "Card payment processing failed",
       });
@@ -66,7 +61,7 @@ export class ShopController {
   static async verifyPayment(req: Request, res: Response, next: NextFunction) {
     try {
       const result = await ShopService.verifyPayment(req.body);
-      res.status(200).json(result);
+      res.set("Cache-Control","no-store").status(result.paymentStatus === "PENDING" ? 202 : 200).json(result);
     } catch (error) {
       next(error);
     }
@@ -78,7 +73,7 @@ export class ShopController {
       if (!signature) {
         return res.status(400).json({ message: "Missing Razorpay signature" });
       }
-      const result = await ShopService.handleWebhook(JSON.stringify(req.body), signature);
+      const result = await ShopService.handleWebhook((req as Request & {rawBody?:Buffer}).rawBody, signature);
       res.status(200).json(result);
     } catch (error) {
       next(error);

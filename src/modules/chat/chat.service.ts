@@ -1,5 +1,3 @@
-import fs from 'fs/promises';
-import path from 'path';
 import { prisma, ChatSender, EscalationLevel } from '../../db/client.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../common/middleware/errorHandler.js';
@@ -165,138 +163,10 @@ ETHICAL BOUNDARIES:
     return null;
   }
 
-  /**
-   * Transcribe an audio voice note using Groq Whisper (with OpenAI Whisper fallback)
-   */
-  async transcribeAudio(mediaUrlOrPath: string): Promise<string> {
-    try {
-      let fileBuffer: Buffer | null = null;
-      let fileName = 'voice_note.m4a';
-
-      // 1. Check if it's a relative /uploads/ path or absolute local path
-      let localPath = '';
-      if (mediaUrlOrPath.includes('/uploads/')) {
-        const relPath = mediaUrlOrPath.substring(mediaUrlOrPath.indexOf('/uploads/') + 9);
-        const cleanRelPath = relPath.split('?')[0]?.split('#')[0] || relPath;
-        localPath = path.join(process.cwd(), process.env.UPLOAD_PATH || 'uploads', cleanRelPath);
-      } else if (mediaUrlOrPath.startsWith('/') || mediaUrlOrPath.startsWith('C:\\') || mediaUrlOrPath.startsWith('D:\\')) {
-        localPath = mediaUrlOrPath.split('?')[0]?.split('#')[0] || mediaUrlOrPath;
-      }
-
-      if (localPath) {
-        try {
-          const stats = await fs.stat(localPath);
-          if (stats.isFile()) {
-            fileBuffer = await fs.readFile(localPath);
-            fileName = path.basename(localPath);
-            logger.info({ localPath, size: fileBuffer.length }, 'Loaded audio file from local disk for transcription');
-          }
-        } catch (fsErr) {
-          logger.warn({ fsErr, localPath }, 'Could not read audio file directly from local disk, will attempt HTTP fetch');
-        }
-      }
-
-      // 2. If not on local disk, fetch via HTTP
-      if (!fileBuffer && (mediaUrlOrPath.startsWith('http://') || mediaUrlOrPath.startsWith('https://'))) {
-        try {
-          const response = await fetch(mediaUrlOrPath);
-          if (response.ok) {
-            const arrayBuf = await response.arrayBuffer();
-            fileBuffer = Buffer.from(arrayBuf);
-            try {
-              fileName = path.basename(new URL(mediaUrlOrPath).pathname) || 'voice_note.m4a';
-            } catch (_) {}
-            logger.info({ mediaUrlOrPath, size: fileBuffer.length }, 'Fetched audio file via HTTP for transcription');
-          }
-        } catch (fetchErr) {
-          logger.error({ fetchErr, mediaUrlOrPath }, 'Failed to fetch remote audio file for transcription');
-        }
-      }
-
-      if (!fileBuffer || fileBuffer.length === 0) {
-        logger.warn({ mediaUrlOrPath }, 'Audio buffer is empty, transcription skipped');
-        return '';
-      }
-
-      // Determine audio mime type from filename
-      let mimeType = 'audio/m4a';
-      const ext = path.extname(fileName).toLowerCase();
-      if (ext === '.mp3') mimeType = 'audio/mp3';
-      else if (ext === '.wav') mimeType = 'audio/wav';
-      else if (ext === '.aac') mimeType = 'audio/aac';
-      else if (ext === '.ogg') mimeType = 'audio/ogg';
-
-      // 3. Call Groq Whisper API
-      if (process.env.GROQ_API_KEY) {
-        try {
-          const formData = new FormData();
-          const blob = new Blob([fileBuffer], { type: mimeType });
-          formData.append('file', blob, fileName);
-          formData.append('model', 'whisper-large-v3-turbo');
-          formData.append('response_format', 'json');
-
-          const whisperRes = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${process.env.GROQ_API_KEY}`
-            },
-            body: formData
-          });
-
-          if (whisperRes.ok) {
-            const data: any = await whisperRes.json();
-            const text = data.text?.trim() || '';
-            logger.info({ mediaUrlOrPath, text }, 'Voice note successfully transcribed by Groq Whisper');
-            return text;
-          } else {
-            const errText = await whisperRes.text();
-            logger.warn({ status: whisperRes.status, errText }, 'Groq Whisper transcription non-200');
-          }
-        } catch (groqErr) {
-          logger.error({ groqErr }, 'Error calling Groq Whisper');
-        }
-      }
-
-      // 4. Fallback to OpenAI Whisper API
-      if (process.env.OPENAI_API_KEY) {
-        try {
-          const formData = new FormData();
-          const blob = new Blob([fileBuffer], { type: 'audio/m4a' });
-          formData.append('file', blob, fileName);
-          formData.append('model', 'whisper-1');
-
-          const openAiRes = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-            method: 'POST',
-            headers: {
-              'Authorization': `Bearer ${process.env.OPENAI_API_KEY}`
-            },
-            body: formData
-          });
-
-          if (openAiRes.ok) {
-            const data: any = await openAiRes.json();
-            const text = data.text?.trim() || '';
-            logger.info({ mediaUrlOrPath, text }, 'Voice note successfully transcribed by OpenAI Whisper');
-            return text;
-          }
-        } catch (openAiErr) {
-          logger.error({ openAiErr }, 'Error calling OpenAI Whisper fallback');
-        }
-      }
-
-      return '';
-    } catch (err) {
-      logger.error({ err, mediaUrlOrPath }, 'Unexpected error in transcribeAudio');
-      return '';
-    }
-  }
-
-  /**
-   * Main entry point for processing a user message
-   */
   async processMessage(userId: string | undefined, content: string, sessionId?: string, moodCode?: string, guestHistory?: any[], platform?: 'web' | 'mobile') {
     try {
       const userPlatform = platform || 'mobile';
+      if (this.extractVoiceUrl(content)) throw new AppError("Voice notes are paused.",410);
 
       // 1. Layer 1: Pre-Input Moderation (OpenAI)
       const isSafe = await this.checkModeration(content);
@@ -304,15 +174,7 @@ ETHICAL BOUNDARIES:
         return this.handleUnsafeInput(userId, content, sessionId);
       }
 
-      // Extract and transcribe voice note if present
-      const voiceUrl = this.extractVoiceUrl(content);
-      let transcribedText = '';
-      if (voiceUrl) {
-        transcribedText = await this.transcribeAudio(voiceUrl);
-        if (transcribedText) {
-          logger.info({ voiceUrl, transcribedText }, 'Gigi transcribed incoming user voice note');
-        }
-      }
+      const transcribedText = "";
 
       const contentLower = content.toLowerCase();
       // Always fetch the programs & journeys catalog — it is cached (5-min TTL) so the
@@ -330,7 +192,6 @@ ETHICAL BOUNDARIES:
         })) : [];
 
         const context = { 
-          mood: moodCode,
           allPrograms,
           allJourneys
         };
@@ -380,9 +241,8 @@ ETHICAL BOUNDARIES:
 
       // 4. Layer 2: LLM Pass (Groq) with Enhanced Context
       // Fetch basic profiles in parallel first
-      const [profile, cycle, personalization, history] = await Promise.all([
+      const [profile, personalization, history] = await Promise.all([
         prisma.profile.findUnique({ where: { userId } }),
-        prisma.cycleProfile.findUnique({ where: { userId } }),
         prisma.personalizationProfile.findUnique({ where: { userId } }),
         this.getRecentHistory(session.id)
       ]);
@@ -612,7 +472,7 @@ ETHICAL BOUNDARIES:
             if (!link.teen) return null;
             const teenId = link.teen.id;
 
-            const [activeProgress, nextSession, recentLogs, teenEnrollments] = await Promise.all([
+            const [activeProgress, nextSession, teenEnrollments] = await Promise.all([
               prisma.learnerLessonProgress.findFirst({
                 where: { learner: { parentId: teenId } },
                 orderBy: { updatedAt: "desc" },
@@ -627,14 +487,6 @@ ETHICAL BOUNDARIES:
                   status: "SCHEDULED"
                 },
                 orderBy: { scheduledAt: "asc" }
-              }),
-              prisma.cycleLog.findMany({
-                where: {
-                  userId: teenId,
-                  date: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) }
-                },
-                orderBy: { date: "desc" },
-                select: { date: true, moodPrimary: true }
               }),
               prisma.programEnrollment.findMany({
                 where: { userId: { in: [teenId, userId] }, status: "ACTIVE", program: { isActive: true } },
@@ -711,10 +563,7 @@ ETHICAL BOUNDARIES:
         enrolledPrograms: userProgramsProgress,
         linkedTeens: teenStatuses,
         linkedParents: parentStatuses,
-        cyclePhase: cycle?.currentPhase,
-        cycleDay: cycle?.currentCycleDay,
         goals: personalization?.goals,
-        mood: moodCode,
         allPrograms,
         allJourneys
       };
@@ -943,13 +792,13 @@ ABSOLUTE RULES — NO EXCEPTIONS:
             const status = response.status || 502;
             logger.error({ status, body: data || text }, 'Groq non-OK response');
             const err = new AppError('Upstream LLM error', status);
-            (err as any).details = { status, body: data || text };
+
             throw err;
           }
 
           if (data && data.error) {
             logger.error({ error: data.error }, 'Groq API returned an error');
-            const err = new AppError(`Groq API error: ${data.error.message || 'Unknown API error'}`, 502);
+            const err = new AppError("AI service unavailable.",502);
             (err as any).details = { error: data.error };
             throw err;
           }

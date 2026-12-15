@@ -5,9 +5,7 @@ import { GamificationService } from "./gamification.service.js";
 export class QuestController {
   static async getDailyQuests(req: Request, res: Response) {
     const userId = (req as any).user.id;
-    console.log(`[QUEST] Fetching daily quests for user: ${userId}`);
     const quests = await QuestService.generateDailyPool(userId);
-    console.log(`[QUEST] Found ${quests.length} quests for user ${userId}`);
     res.json({ success: true, data: quests });
   }
 
@@ -15,25 +13,22 @@ export class QuestController {
     const userId = (req as any).user.id;
     const { id } = req.params;
     if (!id || typeof id !== 'string') throw new Error("Quest ID is required and must be a string");
-    console.log(`[QUEST] User ${userId} attempting to accept quest ${id}`);
     try {
       const quest = await QuestService.acceptQuest(userId, id);
-      console.log(`[QUEST] Successfully accepted quest ${id}`);
       res.json({ success: true, data: quest });
     } catch (error: any) {
-      console.error(`[QUEST] Failed to accept quest ${id}: ${error.message}`);
+      console.error("[QUEST] Failed to accept quest");
       throw error;
     }
   }
 
   static async getWeeklyChallenges(req: Request, res: Response) {
     const userId = (req as any).user.id;
-    console.log(`[QUEST] Fetching weekly challenges for user: ${userId}`);
     try {
       const challenges = await QuestService.getWeeklyChallenges(userId);
       res.json({ success: true, data: challenges });
     } catch (error: any) {
-      console.error(`[QUEST] Failed to get weekly challenges: ${error.message}`);
+      console.error("[QUEST] Failed to get weekly challenges");
       throw error;
     }
   }

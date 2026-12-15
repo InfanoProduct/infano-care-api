@@ -48,7 +48,7 @@ export class CommunityService {
           });
         }
       } catch (e) {
-        logger.error(`Error calculating unread count for circle ${circle.id}: ${e}`);
+        logger.error("Error calculating unread count");
       }
 
       const fortyEightHoursAgo = new Date(Date.now() - 48 * 60 * 60 * 1000);
@@ -150,7 +150,6 @@ export class CommunityService {
             }
           },
           challenge: true,
-          journalEntry: true,
           bookmarks: { where: { userId } },
         },
         orderBy: { createdAt: 'desc' },
@@ -180,15 +179,7 @@ export class CommunityService {
     const reactionMap = new Map(userReactions.map(r => [r.contentId, r.reaction]));
 
     const formatPost = (p: any) => {
-      const journalData = p.journalData || (p.journalEntry ? {
-        id: p.journalEntry.id,
-        mode: p.journalEntry.mode,
-        moodColor: p.journalEntry.moodColor,
-        moodTag: p.journalEntry.moodTag,
-        content: p.journalEntry.content,
-        title: p.journalEntry.title,
-        createdAt: p.journalEntry.createdAt,
-      } : null);
+      const journalData = null;
       return {
         ...p,
         journalData,
@@ -238,7 +229,6 @@ export class CommunityService {
             },
           },
           challenge: true,
-          journalEntry: true,
           bookmarks: userId ? { where: { userId } } : undefined,
         },
         orderBy: { createdAt: 'desc' },
@@ -275,7 +265,6 @@ export class CommunityService {
           },
         },
         challenge: true,
-        journalEntry: true,
         bookmarks: userId ? { where: { userId } } : undefined,
       },
     });
@@ -293,15 +282,7 @@ export class CommunityService {
     const reactionMap = new Map(userReactions.map(r => [r.contentId, r.reaction]));
 
     const formatPost = (p: any) => {
-      const journalData = p.journalData || (p.journalEntry ? {
-        id: p.journalEntry.id,
-        mode: p.journalEntry.mode,
-        moodColor: p.journalEntry.moodColor,
-        moodTag: p.journalEntry.moodTag,
-        content: p.journalEntry.content,
-        title: p.journalEntry.title,
-        createdAt: p.journalEntry.createdAt,
-      } : null);
+      const journalData = null;
       return {
         ...p,
         journalData,
@@ -329,7 +310,6 @@ export class CommunityService {
   }
 
   async createPost(userId: string, circleId: string, input: CreatePostInput) {
-    console.log(`[CommunityService] createPost input:`, JSON.stringify(input, null, 2));
     // 1. Placeholder for AI Moderation
     const textModeration = await this.placeholderModeration(input.content);
     let finalModeration = textModeration;
@@ -376,7 +356,7 @@ export class CommunityService {
       const { QuestService } = await import("../quest/quest.service.js");
       await QuestService.evaluateCompletion(userId, { type: "post_created" });
     } catch (e) {
-      console.error("[COMMUNITY] Quest evaluation failed:", e);
+      console.error("[COMMUNITY] Quest evaluation failed");
     }
 
     return post;

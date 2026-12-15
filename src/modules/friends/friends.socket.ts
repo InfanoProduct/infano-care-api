@@ -1,3 +1,4 @@
+import { canJoinRoom } from "../../common/middleware/socket-rooms.js";
 import { Server, Socket, Namespace } from 'socket.io';
 import { logger } from '../../config/logger.js';
 import { socketAuthMiddleware } from '../../common/middleware/socketAuth.js';
@@ -24,7 +25,8 @@ export function setupFriendsSocket(io: Server) {
 
     socket.join(`user:${userId}`);
 
-    socket.on('subscribe_chat', (matchId: string) => {
+    socket.on('subscribe_chat', async (matchId: string) => {
+      if (!(await canJoinRoom('friend',matchId,userId))) return;
       socket.join(`match_${matchId}`);
       logger.info({ userId, matchId }, 'Joined friend chat room');
     });
@@ -32,6 +34,7 @@ export function setupFriendsSocket(io: Server) {
     socket.on('read_messages', async (data: { matchId: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("friend",data?.matchId,uid))) return;
         await getChatService().markAsRead(uid, data.matchId);
         friendsNsp?.to(`match_${data.matchId}`).emit('messages_read', {
           type: 'messages_read',
@@ -39,7 +42,7 @@ export function setupFriendsSocket(io: Server) {
           readerId: uid,
         });
       } catch (error) {
-        logger.error({ error, data }, 'Failed to mark friend messages as read via socket');
+        logger.error( 'Failed to mark friend messages as read via socket');
       }
     });
 
@@ -50,6 +53,7 @@ export function setupFriendsSocket(io: Server) {
     socket.on('send_message', async (data: { matchId: string; content?: string; mediaUrl?: string; messageType?: string; clientId?: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("friend",data?.matchId,uid))) return;
         const messageContent = data.content || data.mediaUrl || '';
         const result = await getChatService().createMessage(uid, data.matchId, messageContent);
 
@@ -79,7 +83,7 @@ export function setupFriendsSocket(io: Server) {
         if (error.statusCode === 422 || error.statusCode === 403) {
           socket.emit('safety_alert', { severity: 'warning', message: error.message });
         } else {
-          logger.error({ error, data }, 'Failed to process friend message');
+          logger.error( 'Failed to process friend message');
           socket.emit('error', { message: 'Failed to send message' });
         }
       }
@@ -88,6 +92,7 @@ export function setupFriendsSocket(io: Server) {
     socket.on('edit_message', async (data: { matchId: string; messageId: string; content: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("friend",data?.matchId,uid))) return;
         const result = await getChatService().editMessage(uid, data.matchId, data.messageId, data.content);
 
         const { matchId: _mId, ...msgRest } = result.message;
@@ -110,7 +115,7 @@ export function setupFriendsSocket(io: Server) {
         if (error.statusCode === 422 || error.statusCode === 403) {
           socket.emit('safety_alert', { severity: 'warning', message: error.message });
         } else {
-          logger.error({ error, data }, 'Failed to edit message');
+          logger.error( 'Failed to edit message');
           socket.emit('error', { message: 'Failed to edit message' });
         }
       }
@@ -119,6 +124,7 @@ export function setupFriendsSocket(io: Server) {
     socket.on('unsend_message', async (data: { matchId: string; messageId: string }) => {
       try {
         const uid = (socket as any).userId;
+        if (!(await canJoinRoom("friend",data?.matchId,uid))) return;
         await getChatService().unsendMessage(uid, data.matchId, data.messageId);
 
         friendsNsp?.to(`match_${data.matchId}`).emit('message_unsent', {
@@ -126,12 +132,13 @@ export function setupFriendsSocket(io: Server) {
           messageId: data.messageId
         });
       } catch (error: any) {
-        logger.error({ error, data }, 'Failed to unsend message');
+        logger.error( 'Failed to unsend message');
         socket.emit('error', { message: 'Failed to unsend message' });
       }
     });
 
-    socket.on('typing_indicator', (data: { matchId: string; isTyping: boolean }) => {
+    socket.on('typing_indicator', async (data: { matchId: string; isTyping: boolean }) => {
+      if (!(await canJoinRoom('friend',data?.matchId,userId))) return;
       socket.to(`match_${data.matchId}`).emit('peer_typing', { 
         matchId: data.matchId, 
         isTyping: data.isTyping 

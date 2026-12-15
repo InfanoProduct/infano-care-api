@@ -1,7 +1,8 @@
+import { safeguardingStaffIds } from "./staff-access.js";
 import crypto from "crypto";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
-import { sendEmail } from "../../common/services/email.service.js";
+import { supportRequestType,supportDeadlines,verifiesTrackingKey } from "./workflow.js";
 
 const supportTicketModel = () => (prisma as any).supportTicket;
 const supportMessageModel = () => (prisma as any).supportMessage;
@@ -12,7 +13,9 @@ export type SupportSource =
   | "REFUND"
   | "CONTACT_FORM"
   | "LANDING_ENQUIRY"
-  | "PARENT_CONCERN";
+  | "PARENT_CONCERN"
+  | "EMAIL_RELAY"
+  | "MESSAGE_RELAY";
 
 export type SupportProductCategory = "DIGITAL" | "PHYSICAL" | "GENERAL";
 export type SupportPriority = "LOW" | "NORMAL" | "HIGH" | "URGENT";
@@ -25,7 +28,7 @@ export type SupportStatus =
 
 function generateTicketCode(): string {
   const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, "");
-  const rand = crypto.randomBytes(2).toString("hex").toUpperCase();
+  const rand = crypto.randomBytes(6).toString("hex").toUpperCase();
   return `TKT-${datePart}-${rand}`;
 }
 
@@ -97,11 +100,15 @@ export interface CreateSupportTicketInput {
   tags?: string[];
   attachments?: any[];
   metadata?: Record<string, any>;
+  trackingHash?: string;
+  intakeKey?: string;
 }
 
 export class SupportService {
   static async createTicket(input: CreateSupportTicketInput) {
-    const priority: SupportPriority = input.priority || "NORMAL";
+    const category = (input.category || "GENERAL").trim().toUpperCase();
+    const requestType = supportRequestType(category,input.source);
+    const priority: SupportPriority = requestType === "SAFETY" ? "URGENT" : input.priority || "NORMAL";
     let orderCode = input.orderCode || formatOrderCode(input.orderId);
     let invoiceId = input.invoiceId || null;
     let productId = input.productId || null;
@@ -148,7 +155,11 @@ export class SupportService {
         ticketCode: generateTicketCode(),
         source: input.source || "CONTACT_FORM",
         productCategory,
-        category: input.category || "GENERAL",
+        category,
+        requestType,
+        ...supportDeadlines(requestType),
+        trackingHash:input.trackingHash,
+        intakeKey:input.intakeKey,
         subject: input.subject.trim(),
         description: input.description.trim(),
         status: "OPEN",
@@ -188,39 +199,7 @@ export class SupportService {
       },
     });
 
-    this.notifyCustomerTicket(ticket, "CREATED").catch(() => {});
-
     return ticket;
-  }
-
-  static async notifyCustomerTicket(
-    ticket: any,
-    event: "CREATED" | "ADMIN_REPLY" | "RESOLVED",
-    extraBody?: string
-  ) {
-    if (!ticket?.customerEmail) return;
-    const subjectMap = {
-      CREATED: `[Infano Support] Ticket ${ticket.ticketCode} received`,
-      ADMIN_REPLY: `[Infano Support] New reply on ${ticket.ticketCode}`,
-      RESOLVED: `[Infano Support] Ticket ${ticket.ticketCode} resolved`,
-    };
-    const introMap = {
-      CREATED: `We've received your request (<strong>${ticket.ticketCode}</strong>): ${ticket.subject}. Our team will respond shortly.`,
-      ADMIN_REPLY: `Our support team replied to your ticket <strong>${ticket.ticketCode}</strong>:`,
-      RESOLVED: `Your support ticket <strong>${ticket.ticketCode}</strong> (${ticket.subject}) has been marked resolved.`,
-    };
-    const html = `
-      <div style="font-family: Arial, sans-serif; color: #3D2C4A; max-width: 560px; margin: 0 auto; padding: 20px;">
-        <h2 style="margin: 0 0 12px;">Infano Support</h2>
-        <p style="font-size: 14px; line-height: 1.6;">Hi ${ticket.customerName || "there"},</p>
-        <p style="font-size: 14px; line-height: 1.6;">${introMap[event]}</p>
-        ${extraBody ? `<div style="background:#F6F0FC;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:14px;">${extraBody}</div>` : ""}
-        <p style="font-size: 12px; color: #6E5B7A; margin-top: 20px;">
-          Track anytime at <a href="https://infano.care/contact">infano.care/contact</a> or in your Parent Space Help Centre.
-        </p>
-      </div>
-    `;
-    await sendEmail(ticket.customerEmail, subjectMap[event], html);
   }
 
   static async createTicketFromEnquiry(enquiry: any) {
@@ -361,7 +340,7 @@ export class SupportService {
       orFilters.push({ customerEmail: email });
     }
     return supportTicketModel().findMany({
-      where: { OR: orFilters },
+      where: {userId, requestType:{not:"SAFETY"}},
       orderBy: { updatedAt: "desc" },
       include: {
         messages: {
@@ -377,7 +356,7 @@ export class SupportService {
       where: {
         AND: [
           { OR: [{ id: idOrCode }, { ticketCode: idOrCode }] },
-          { userId },
+          { userId, requestType:{not:"SAFETY"} },
         ],
       },
       include: {
@@ -423,45 +402,24 @@ export class SupportService {
 
     await supportTicketModel().update({
       where: { id: ticket.id },
-      data: { status: nextStatus, updatedAt: new Date() },
+      data: { status: nextStatus, updatedAt: new Date(), ...(nextStatus==="OPEN"?{resolvedAt:null}:{}) },
     });
 
     return message;
   }
 
-  static async lookupPublicTicket(ticketCode: string, contact: string) {
-    const cleanContact = contact.trim().toLowerCase();
-    const ticket = await supportTicketModel().findFirst({
-      where: { ticketCode: ticketCode.trim().toUpperCase() },
-      include: {
-        messages: {
-          where: { isInternalNote: false },
-          orderBy: { createdAt: "asc" },
-        },
-      },
+  static async lookupPublicTicket(ticketCode: string, statusKey: string) {
+    const ticket = await prisma.supportTicket.findUnique({
+      where:{ticketCode:ticketCode.trim().toUpperCase()},
+      select:{ticketCode:true,status:true,acknowledgedAt:true,resolvedAt:true,trackingHash:true},
     });
-    if (!ticket) {
-      throw new AppError("Ticket not found.", 404);
-    }
-    const emailMatch =
-      ticket.customerEmail &&
-      String(ticket.customerEmail).toLowerCase() === cleanContact;
-    const phoneDigits = cleanContact.replace(/\D/g, "").slice(-10);
-    const ticketPhoneDigits = String(ticket.customerPhone || "")
-      .replace(/\D/g, "")
-      .slice(-10);
-    const phoneMatch =
-      Boolean(phoneDigits) &&
-      Boolean(ticketPhoneDigits) &&
-      phoneDigits === ticketPhoneDigits;
-
-    if (!emailMatch && !phoneMatch) {
-      throw new AppError("Ticket verification failed.", 403);
-    }
-    return ticket;
+    if (!ticket || !verifiesTrackingKey(statusKey,ticket.trackingHash)) throw new AppError("Ticket or tracking key invalid.",404);
+    const {trackingHash,...status} = ticket;
+    return status;
   }
 
   static async listAdminTickets(filters: {
+    restricted?: boolean;
     source?: string;
     productCategory?: string;
     status?: string;
@@ -469,7 +427,8 @@ export class SupportService {
     search?: string;
     limit?: number;
   }) {
-    const where: any = {};
+    const scope = {requestType: filters.restricted ? "SAFETY" : {not:"SAFETY"}};
+    const where: any = {...scope};
     if (filters.source && filters.source !== "ALL") {
       where.source = filters.source;
     }
@@ -501,7 +460,7 @@ export class SupportService {
         supportTicketModel().findMany({
           where,
           orderBy: [{ createdAt: "desc" }],
-          take: filters.limit || 100,
+          take: Math.min(100,Math.max(1,filters.limit || 100)),
           include: {
             messages: {
               orderBy: { createdAt: "desc" },
@@ -510,12 +469,12 @@ export class SupportService {
           },
         }),
         supportTicketModel().count({ where }),
-        supportTicketModel().count({ where: { status: { in: ["OPEN", "IN_PROGRESS"] } } }),
-        supportTicketModel().count({ where: { priority: "URGENT", status: { notIn: ["RESOLVED", "CLOSED"] } } }),
-        supportTicketModel().count({ where: { productCategory: "DIGITAL" } }),
-        supportTicketModel().count({ where: { productCategory: "PHYSICAL" } }),
-        supportTicketModel().count({ where: { source: "LANDING_ENQUIRY" } }),
-        supportTicketModel().count({ where: { source: "REFUND" } }),
+        supportTicketModel().count({ where: { ...scope, status: { in: ["OPEN", "IN_PROGRESS"] } } }),
+        supportTicketModel().count({ where: { ...scope, priority: "URGENT", status: { notIn: ["RESOLVED", "CLOSED"] } } }),
+        supportTicketModel().count({ where: { ...scope, productCategory: "DIGITAL" } }),
+        supportTicketModel().count({ where: { ...scope, productCategory: "PHYSICAL" } }),
+        supportTicketModel().count({ where: { ...scope, source: "LANDING_ENQUIRY" } }),
+        supportTicketModel().count({ where: { ...scope, source: "REFUND" } }),
       ]);
 
     return {
@@ -563,8 +522,9 @@ export class SupportService {
         : null,
     ]);
 
+    const history = await prisma.supportTicketEvent.findMany({where:{ticketId:ticket.id},orderBy:{createdAt:"desc"},take:100});
     return {
-      ticket,
+      ticket: {...ticket,history},
       context: {
         order,
         enquiry,
@@ -602,9 +562,10 @@ export class SupportService {
     });
 
     const updates: any = { updatedAt: new Date() };
-    if (!isInternalNote) {
+    if (!isInternalNote && ticket.userId && ticket.requestType !== "SAFETY") {
       if (!ticket.firstResponseAt) {
         updates.firstResponseAt = new Date();
+        updates.acknowledgedAt = ticket.acknowledgedAt || updates.firstResponseAt;
       }
       if (ticket.status === "OPEN") {
         updates.status = "WAITING_ON_CUSTOMER";
@@ -616,9 +577,6 @@ export class SupportService {
       data: updates,
     });
 
-    if (!isInternalNote) {
-      this.notifyCustomerTicket(ticket, "ADMIN_REPLY", body.trim()).catch(() => {});
-    }
 
     return message;
   }
@@ -631,30 +589,33 @@ export class SupportService {
       assignedToId?: string | null;
       assignedToName?: string | null;
       tags?: string[];
-    }
+      acknowledge?: true;
+    },
+    actorId: string
   ) {
-    const ticket = await supportTicketModel().findUnique({ where: { id } });
-    if (!ticket) {
-      throw new AppError("Support ticket not found.", 404);
-    }
-
-    const data: any = { ...patch, updatedAt: new Date() };
-    if (patch.status === "RESOLVED" || patch.status === "CLOSED") {
-      data.resolvedAt = ticket.resolvedAt || new Date();
-    } else if (patch.status && ["OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER"].includes(patch.status)) {
-      data.resolvedAt = null;
-    }
-
-    const updated = await supportTicketModel().update({
-      where: { id: ticket.id },
-      data,
+    return prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "SupportTicket" WHERE id=${id} FOR UPDATE`;
+      const ticket=await tx.supportTicket.findUnique({where:{id}});
+      if (!ticket) throw new AppError("Support ticket not found.",404);
+      const {acknowledge,...changes} = patch;
+      const now = new Date();
+      const data = {...changes,updatedAt:now,acknowledgedAt:acknowledge ? ticket.acknowledgedAt ?? now : undefined,
+        resolvedAt:undefined as Date|null|undefined};
+      if (changes.assignedToId) {
+        const assignee = await tx.user.findFirst({where:{id:changes.assignedToId,role:"ADMIN",accountStatus:"ACTIVE"},select:{id:true}});
+        if (!assignee || (ticket.requestType==="SAFETY" && !safeguardingStaffIds().includes(assignee.id))) {
+          throw new AppError("Choose an active staff account for this queue.",400);
+        }
+      }
+      if (changes.status === "RESOLVED" || changes.status === "CLOSED") {
+        if (!ticket.acknowledgedAt && !acknowledge) throw new AppError("Record acknowledgement before resolving the request.",409);
+        data.resolvedAt = ticket.resolvedAt ?? now;
+      } else if (changes.status) {
+        data.resolvedAt = null;
+      }
+      await tx.$queryRaw`SELECT set_config('infano.support_actor',${actorId},true)`;
+      return tx.supportTicket.update({where:{id},data});
     });
-
-    if (patch.status === "RESOLVED" && ticket.status !== "RESOLVED") {
-      this.notifyCustomerTicket(updated, "RESOLVED").catch(() => {});
-    }
-
-    return updated;
   }
 
   static async runAdminAction(
@@ -669,32 +630,12 @@ export class SupportService {
 
     let actionSummary = "";
 
+    if (ticket.requestType === "SAFETY" || ticket.requestType === "PRIVACY") throw new AppError("This request requires case review.",409);
     if (action === "SYNC_DIGITAL_ACCESS") {
       if (!ticket.userId) {
         throw new AppError("Ticket has no linked user account to sync access.", 400);
       }
-      const courses = await prisma.course.findMany({ take: 5 });
-      const targetCourse = courses[0];
-      if (!targetCourse) {
-        throw new AppError("No active course found to sync.", 404);
-      }
-      await prisma.courseEnrollment.upsert({
-        where: {
-          userId_courseId: {
-            userId: ticket.userId,
-            courseId: targetCourse.id,
-          },
-        },
-        update: { status: "ACTIVE" },
-        create: {
-          userId: ticket.userId,
-          courseId: targetCourse.id,
-          status: "ACTIVE",
-          pricePaid: 0,
-          currency: "INR",
-        },
-      });
-      actionSummary = `Digital course access synced and activated (${targetCourse.title}).`;
+      throw new AppError("Review the linked purchase before restoring access.",409);
     } else if (action === "APPROVE_REFUND") {
       if (!ticket.refundRequestId) {
         throw new AppError("Ticket is not linked to a refund request.", 400);
@@ -726,7 +667,7 @@ export class SupportService {
       },
     });
 
-    this.notifyCustomerTicket(updated, "RESOLVED", actionSummary).catch(() => {});
+
     return { ticket: updated, summary: actionSummary };
   }
 
@@ -734,12 +675,12 @@ export class SupportService {
     const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
     const result = await supportTicketModel().updateMany({
       where: {
-        status: "WAITING_ON_CUSTOMER",
-        updatedAt: { lt: cutoff },
+        status: "RESOLVED",
+        requestType:"GENERAL",
+        resolvedAt: { lt: cutoff },
       },
       data: {
         status: "CLOSED",
-        resolvedAt: new Date(),
       },
     });
     return { closedCount: result.count || 0 };

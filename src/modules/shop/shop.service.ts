@@ -1,6 +1,7 @@
+import { authenticSignature, matchesCapture } from "./payment-integrity.js";
 import { prisma } from "../../db/client.js";
 import Razorpay from "razorpay";
-import { env, isProd } from "../../config/env.js";
+import { env } from "../../config/env.js";
 import crypto from "crypto";
 import { logger } from "../../config/logger.js";
 import { PaymentMethod, PaymentStatus, OrderStatus, CouponType, ProductFormat, ProductType } from "@prisma/client";
@@ -8,11 +9,6 @@ import { normalizePhone } from "../../common/utils/phone.js";
 import { sendGigiBookOrderPlacedEmail, sendGigiBookOrderShippedEmail, sendGigiBookOrderDeliveredEmail } from "../../common/services/email.service.js";
 import { sendOrderConfirmationWhatsApp, sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp } from "../../common/services/whatsapp.service.js";
 import { v4 as uuidv4 } from "uuid";
-import {
-  CheckoutPaymentIntent,
-  OrderApplicationContextShippingPreference,
-  OrderApplicationContextUserAction,
-} from "@paypal/paypal-server-sdk";
 import { getPaypalOrdersController, getPaypalAccessToken, PAYPAL_API_BASE } from "../../config/paypal.js";
 import { verifyPaypalWebhookSignature } from "../../common/utils/paypal-webhook.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
@@ -201,6 +197,9 @@ export class ShopService {
   }
 
   static async createOrder(data: {
+    quoteOnly?: true;
+    quoteId?: string;
+    termsVersion?: string;
     userId?: string;
     guestEmail?: string;
     guestName?: string;
@@ -218,24 +217,6 @@ export class ShopService {
     country?: string;
   }) {
     const result = await prisma.$transaction(async (tx) => {
-      // Resolve valid userId by explicit auth user first, then by canonical phone identity.
-      let resolvedUserId: string | undefined = undefined;
-      if (data.userId && typeof data.userId === "string" && data.userId.trim() !== "" && data.userId !== "null" && data.userId !== "undefined") {
-        const userExists = await tx.user.findUnique({
-          where: { id: data.userId }
-        });
-        if (userExists) {
-          resolvedUserId = data.userId;
-        }
-      }
-
-      if (!resolvedUserId && data.guestPhone) {
-        const phoneUser = await resolveUserByPhone(tx, data.guestPhone, data.guestName || 'Parent');
-        if (phoneUser) {
-          resolvedUserId = phoneUser.id;
-        }
-      }
-
       // Parse country from input or comments
       let country = (data.country || "IN").toUpperCase();
       if (data.comments) {
@@ -257,7 +238,9 @@ export class ShopService {
       }
 
       const resolvedCurrency = (data.currency || (country === "US" ? "USD" : (country === "UK" || country === "GB") ? "GBP" : "INR")).toUpperCase();
-      const isInternational = country === "US" || country === "UK" || country === "GB";
+      if (country !== "IN" || resolvedCurrency !== "INR") throw new AppError("Checkout is currently available in India.",503);
+      const productIds = data.items.map(item=>item.productId || item.bookId);
+      if (new Set(productIds).size !== productIds.length) throw new AppError("Combine quantities for duplicate cart items.",400);
 
       // Generate order ID
       const orderId = uuidv4();
@@ -293,18 +276,7 @@ export class ShopService {
         bookTitles[pid] = product.title;
         bookImageUrls[pid] = product.imageUrl || "";
 
-        // Apply country-specific pricing from DB; fall back to conversion if not set
-        let itemPrice = product.price;
-        if (country === "US") {
-          itemPrice = product.priceUS != null
-            ? product.priceUS
-            : Math.round((product.price / 83) * 100) / 100;
-        } else if (country === "UK" || country === "GB") {
-          itemPrice = product.priceUK != null
-            ? product.priceUK
-            : Math.round((product.price / 105) * 100) / 100;
-        }
-
+        const itemPrice = product.price;
         subtotal += itemPrice * item.quantity;
         orderItems.push({
           productId: pid,
@@ -313,11 +285,12 @@ export class ShopService {
         });
       }
 
-      if (!hasPhysicalItems && data.paymentMethod === PaymentMethod.COD) {
-        throw new AppError("Cash on Delivery is only available for physical products.", 400);
+      if (data.paymentMethod === PaymentMethod.COD && (!hasPhysicalItems || fetchedProducts.some(product =>
+        product.format !== ProductFormat.PHYSICAL || product.type === ProductType.COMBO || product.courseId))) {
+        throw new AppError("Cash on delivery is available for physical-only products.", 400);
       }
 
-      if (hasPhysicalItems && !isInternational) {
+      if (hasPhysicalItems) {
         if (
           !data.shippingAddress?.trim() ||
           !data.city?.trim() ||
@@ -339,13 +312,7 @@ export class ShopService {
         discountAmount = calculatedDiscount;
         couponId = coupon.id;
 
-        // For COD, increment coupon immediately. For ONLINE, increment upon successful payment
-        if (data.paymentMethod === PaymentMethod.COD) {
-          await tx.discountCoupon.update({
-            where: { id: coupon.id },
-            data: { usedCount: { increment: 1 } }
-          });
-        }
+
       }
 
       // 3. Calculate GST and Total
@@ -369,7 +336,7 @@ export class ShopService {
         cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         totalAmount = taxableSubtotal;
-      } else if (country === "IN") {
+      } else {
         const baseShipping = subtotal >= 699 ? 0 : (firstPhysicalProduct?.shippingIN ?? 0);
         if (data.paymentMethod === PaymentMethod.COD) {
           const codSurcharge = firstPhysicalProduct?.codChargeIN ?? 40;
@@ -383,130 +350,44 @@ export class ShopService {
         cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
         totalAmount = taxableSubtotal + deliveryCharge;
-      } else if (country === "US") {
-        deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
-        totalAmount = taxableSubtotal + deliveryCharge;
-      } else if (country === "UK" || country === "GB") {
-        deliveryCharge = firstPhysicalProduct?.shippingUK ?? 0;
-        totalAmount = taxableSubtotal + deliveryCharge;
-      } else {
-        deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
-        totalAmount = taxableSubtotal + deliveryCharge;
       }
 
-      let hasCourseAddon = false;
-      if (data.comments) {
-        try {
-          const parsed = typeof data.comments === 'string' ? JSON.parse(data.comments) : data.comments;
-          if (parsed && typeof parsed === 'object' && (parsed.addonCourse || parsed.courseAddon)) {
-            hasCourseAddon = true;
-          }
-        } catch (e) {
-          // ignore
+      const termsVersion = "shop-2026-12-15.1";
+      totalAmount = Math.round(totalAmount*100)/100;
+      const quote = {termsVersion,country,currency:resolvedCurrency,subtotal,discountAmount,
+        taxableAmount,gstAmount,deliveryCharge,totalAmount,paymentMethod:data.paymentMethod,
+        couponId,items:orderItems,hasPhysicalItems,
+        refundPolicy:hasPhysicalItems ? "physical-order-review" : "digital-order-review"};
+      const quoteId = crypto.createHash("sha256").update(JSON.stringify(quote)).digest("hex");
+      if (data.quoteOnly) return {...quote,quoteId};
+      if (data.termsVersion !== termsVersion || data.quoteId !== quoteId) {
+        throw new AppError("Review the updated order total and purchase terms.",409);
+      }
+      // Resolve valid userId by explicit auth user first, then by canonical phone identity.
+      let resolvedUserId: string | undefined = undefined;
+      if (data.userId && typeof data.userId === "string" && data.userId.trim() !== "" && data.userId !== "null" && data.userId !== "undefined") {
+        const userExists = await tx.user.findUnique({
+          where: { id: data.userId }
+        });
+        if (userExists) {
+          resolvedUserId = data.userId;
         }
       }
 
-      if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE) {
-        totalAmount += 299;
-      }
 
+
+      if (data.paymentMethod === "COD" && couponId) {
+        await tx.discountCoupon.update({where:{id:couponId},data:{usedCount:{increment:1}}});
+      }
       // 4. Create payment gateway order — Razorpay for India, PayPal for US/UK
       let razorpayOrderId: string | null = null;
-      let paypalOrderId: string | null = null;
 
       if (data.paymentMethod === PaymentMethod.ONLINE) {
-        const isInternational = country === "US" || country === "UK" || country === "GB";
 
-        if (isInternational) {
-          // ── PayPal order (US / UK) ────────────────────────────────────────────
-          // Amount must be a string with exactly 2 decimal places per PayPal spec
-          const amountStr = (Math.round(totalAmount * 100) / 100).toFixed(2);
-          const ordersController = getPaypalOrdersController();
-
-          const countryCode = country === "UK" || country === "GB" ? "GB" : "US";
-          const hasUpfrontShipping = Boolean(data.shippingAddress && data.shippingAddress.trim() && data.city && data.state && data.pincode);
-
-          let payer: any = undefined;
-          let shipping: any = undefined;
-
-          if (data.guestName || data.guestEmail) {
-            const nameParts = (data.guestName || "").trim().split(/\s+/);
-            const givenName = nameParts[0] || undefined;
-            const surname = nameParts.slice(1).join(" ") || undefined;
-            payer = {
-              emailAddress: data.guestEmail || undefined,
-              name: givenName ? { givenName, surname } : undefined,
-            };
-          }
-
-          if (hasUpfrontShipping) {
-            let adminArea1 = (data.state || "").trim();
-            const stateCodeMatch = adminArea1.match(/\(([^)]+)\)/);
-            if (stateCodeMatch && stateCodeMatch[1]) {
-              adminArea1 = stateCodeMatch[1];
-            }
-
-            shipping = {
-              name: data.guestName ? { fullName: data.guestName } : undefined,
-              address: {
-                addressLine1: data.shippingAddress,
-                adminArea2: data.city,
-                adminArea1,
-                postalCode: data.pincode,
-                countryCode,
-              },
-            };
-          }
-
-          const ppResponse = await ordersController.createOrder({
-            body: {
-              intent: CheckoutPaymentIntent.Capture,
-              payer,
-              purchaseUnits: [{
-                amount: {
-                  currencyCode: resolvedCurrency, // "USD" or "GBP"
-                  value: amountStr,
-                },
-                description: "Gigi — The Awkward Age (Book)",
-                customId: orderId, // our internal Order UUID — used for webhook reconciliation
-                shipping,
-              }],
-              applicationContext: {
-                brandName: "Infano.Care",
-                locale: countryCode === "GB" ? "en-GB" : "en-US",
-                userAction: OrderApplicationContextUserAction.PayNow,
-                shippingPreference: hasUpfrontShipping
-                  ? OrderApplicationContextShippingPreference.SetProvidedAddress
-                  : OrderApplicationContextShippingPreference.GetFromFile,
-              },
-            },
-            prefer: "return=representation",
-          });
-
-          if (ppResponse.result?.id) {
-            paypalOrderId = ppResponse.result.id;
-          } else {
-            logger.error({ ppResponse }, "[PAYPAL] createOrder returned no ID");
-            throw new Error("Failed to create PayPal order — no order ID returned");
-          }
-
-        } else {
-          // ── Razorpay order (India) ────────────────────────────────────────────
-          const rpOrder = await razorpay.orders.create({
-            amount: Math.round(totalAmount * 100),
-            currency: resolvedCurrency,
-            receipt: `rcpt_${Date.now()}`,
-            notes: {
-              product_type: "physical_book",
-              hsn_code: "4901",
-              rbi_purpose_code: "P0102",
-              shipping_address: `${data.shippingAddress}, ${data.city}, ${data.state} - ${data.pincode}`,
-              customer_phone: data.guestPhone || "",
-              country: country,
-            },
-          });
-          razorpayOrderId = rpOrder.id;
-        }
+        if (country !== "IN" || resolvedCurrency !== "INR") throw new AppError("Online checkout is currently available only in India.",503);
+        if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET || !env.RAZORPAY_WEBHOOK_SECRET?.trim()) throw new AppError("Online payment is unavailable.",503);
+        const rpOrder = await razorpay.orders.create({amount:Math.round(totalAmount*100),currency:resolvedCurrency,receipt:orderId});
+        razorpayOrderId=rpOrder.id;
       }
 
       // 5. Create Order record
@@ -515,10 +396,11 @@ export class ShopService {
         data: {
           id: orderId,
           invoiceId,
+          checkoutQuote: {...quote,quoteId,acceptedAt:new Date().toISOString()},
           userId: resolvedUserId,
-          guestEmail: data.guestEmail || (isInternational ? "pending_paypal@infano.care" : undefined),
-          guestName: data.guestName || (isInternational ? "PayPal Customer" : undefined),
-          guestPhone: data.guestPhone || (isInternational ? "" : undefined),
+          guestEmail: data.guestEmail || undefined,
+          guestName: data.guestName || undefined,
+          guestPhone: data.guestPhone,
           country,
           currency: resolvedCurrency,
           subtotal,
@@ -531,12 +413,11 @@ export class ShopService {
           totalAmount,
           paymentMethod: data.paymentMethod,
           hasPhysicalItems,
-          shippingAddress: hasPhysicalItems ? (data.shippingAddress || (isInternational ? "Pending PayPal Checkout" : null)) : null,
-          city: hasPhysicalItems ? (data.city || (isInternational ? "Pending" : null)) : null,
-          state: hasPhysicalItems ? (data.state || (isInternational ? "Pending" : null)) : null,
-          pincode: hasPhysicalItems ? (data.pincode || (isInternational ? "00000" : null)) : null,
+          shippingAddress: hasPhysicalItems ? (data.shippingAddress || null) : null,
+          city: hasPhysicalItems ? (data.city || null) : null,
+          state: hasPhysicalItems ? (data.state || null) : null,
+          pincode: hasPhysicalItems ? (data.pincode || null) : null,
           razorpayOrderId,
-          paypalOrderId,
           couponId,
           orderStatus: OrderStatus.PLACED,
           gstNumber: data.gstNumber,
@@ -550,44 +431,16 @@ export class ShopService {
         }
       });
 
-      // 6. Update User Profile if userId is present
-      if (resolvedUserId) {
-        const updateData: any = {
-          profile: {
-            upsert: {
-              create: { displayName: data.guestName || "User" },
-              update: { displayName: data.guestName },
-            }
-          }
-        };
-
-        if (data.guestEmail) {
-          const emailExists = await tx.user.findFirst({
-            where: {
-              email: data.guestEmail,
-              id: { not: resolvedUserId }
-            }
-          });
-          if (!emailExists) {
-            updateData.email = data.guestEmail;
-          }
-        }
-
-        await tx.user.update({
-          where: { id: resolvedUserId },
-          data: updateData
-        });
-      }
-
       // 7. Manage Inventory for COD (physical items only)
       if (data.paymentMethod === PaymentMethod.COD) {
         for (const item of orderItems) {
           const prod = fetchedProducts.find((p) => p.id === item.productId);
           if (prod && prod.format !== ProductFormat.DIGITAL) {
-            await tx.product.update({
-              where: { id: item.productId },
-              data: { stock: { decrement: item.quantity } }
+            const reserved = await tx.product.updateMany({
+              where:{id:item.productId,stock:{gte:item.quantity}},
+              data:{stock:{decrement:item.quantity}},
             });
+            if (!reserved.count) throw new AppError("Stock changed. Review the cart.",409);
           }
         }
       }
@@ -604,207 +457,200 @@ export class ShopService {
     });
 
     const finalResult = result as any;
-    if (finalResult.paymentMethod === PaymentMethod.COD && finalResult.guestEmail) {
+    if (finalResult.id && finalResult.paymentMethod === PaymentMethod.COD && finalResult.guestEmail) {
       this._sendPlacedEmail(finalResult);
     }
 
     return result;
   }
 
-  static async completeOrder(razorpayOrderId: string, razorpayPaymentId?: string, razorpaySignature?: string) {
-    const order = await prisma.order.findUnique({
-      where: { razorpayOrderId },
-      include: { items: { include: { product: true } } }
-    });
-    if (!order) {
-      // Check if it's a demo session booking
-      const demo = await prisma.demoSession.findUnique({
-        where: { razorpayOrderId }
+  private static async completeOrder(razorpayOrderId: string, razorpayPaymentId: string) {
+    const result = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE "razorpayOrderId"=${razorpayOrderId} FOR UPDATE`;
+      const order = await tx.order.findUnique({
+        where:{razorpayOrderId}, include:{items:{include:{product:true}}},
       });
-      if (demo) {
-        if (demo.paymentStatus === PaymentStatus.COMPLETED) {
-          return demo;
-        }
-        const { ProgramsService } = await import("../programs/programs.service.js");
-        const result = await ProgramsService.verifyDemoPayment({
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySignature
-        });
-        return result.demo;
+      if (!order || order.paymentMethod !== "ONLINE" || order.paypalOrderId) throw new AppError("Order not found.",404);
+      if (order.paymentStatus === "COMPLETED" && order.razorpayPaymentId === razorpayPaymentId) return order;
+      if (order.orderStatus === "CANCELLED" || !["PENDING","FAILED"].includes(order.paymentStatus)) {
+        throw new AppError("Payment requires reconciliation.",409);
       }
-      return null;
-    }
-
-    if (order.paymentStatus === PaymentStatus.COMPLETED) {
-      return order; // already completed
-    }
-
-    // 1. Find or create user from guestPhone if userId is missing
-    let userId = order.userId;
-    if (!userId && order.guestPhone) {
-      const normalized = normalizePhone(order.guestPhone);
-      let user = await prisma.user.findUnique({ where: { phone: normalized } });
-      if (!user) {
-        user = await prisma.user.create({
-          data: {
-            phone: normalized,
-            accountStatus: "PENDING_SETUP",
-            onboardingStep: 1,
-            role: "PARENT",
-            profile: {
-              create: {
-                displayName: order.guestName || "Parent",
-                totalPoints: 0,
+      const programEnrollmentIds: string[] = [];
+      // 1. Find or create user from guestPhone if userId is missing
+      let userId = order.userId;
+      if (!userId && order.guestPhone) {
+        const normalized = normalizePhone(order.guestPhone);
+        let user = await tx.user.findUnique({ where: { phone: normalized } });
+        if (!user) {
+          user = await tx.user.create({
+            data: {
+              phone: normalized,
+              accountStatus: "PENDING_SETUP",
+              onboardingStep: 1,
+              role: "PARENT",
+              profile: {
+                create: {
+                  displayName: order.guestName || "Parent",
+                  totalPoints: 0,
+                }
               }
             }
-          }
-        });
-      }
-      userId = user.id;
-    }
-
-    // Update order status to COMPLETED
-    const updatedOrder = await prisma.order.update({
-      where: { razorpayOrderId },
-      data: {
-        paymentStatus: PaymentStatus.COMPLETED,
-        razorpayPaymentId,
-        razorpaySignature,
-        userId: userId || undefined,
-      },
-    });
-
-    // 2. Process Inventory and Coupon usage for successful Online payments
-    if (order.paymentMethod === PaymentMethod.ONLINE) {
-      for (const item of order.items) {
-        if ((item as any).product?.format !== ProductFormat.DIGITAL) {
-          await prisma.product.update({
-            where: { id: item.productId },
-            data: { stock: { decrement: item.quantity } }
           });
         }
+        userId = user.id;
       }
 
+      const physicalItems = order.items.filter(item=>item.product?.format !== ProductFormat.DIGITAL);
+      const required = new Map<string,number>();
+      for (const item of physicalItems) required.set(item.productId,(required.get(item.productId) ?? 0)+item.quantity);
+      let hasStock = true;
+      for (const [id,quantity] of [...required.entries()].sort(([a],[b])=>a.localeCompare(b))) {
+        const [row] = await tx.$queryRaw<Array<{stock:number}>>`SELECT stock FROM "Product" WHERE id=${id} FOR UPDATE`;
+        if (!row || row.stock < quantity) hasStock = false;
+      }
+      if (hasStock) {
+        for (const [id,quantity] of required) {
+          await tx.product.update({where:{id},data:{stock:{decrement:quantity}}});
+        }
+      }
       if (order.couponId) {
-        await prisma.discountCoupon.update({
-          where: { id: order.couponId },
-          data: { usedCount: { increment: 1 } }
-        });
+        await tx.discountCoupon.update({where:{id:order.couponId},data:{usedCount:{increment:1}}});
       }
-    }
+      const updatedOrder = await tx.order.update({where:{razorpayOrderId},data:{
+        paymentStatus:PaymentStatus.COMPLETED,razorpayPaymentId,
+        ...(!hasStock ? {orderStatus:OrderStatus.ON_HOLD} : {}),
+        userId:userId || undefined,
+      }});
 
-    // Auto-enroll in Course if any ordered product (or combo) has a courseId, or legacy addon
-    try {
-      let hasCourseAddon = false;
-      if (order.comments) {
-        const parsed = typeof order.comments === 'string' ? JSON.parse(order.comments) : order.comments;
-        if (parsed && typeof parsed === 'object' && (parsed.addonCourse || parsed.courseAddon)) {
-          hasCourseAddon = true;
-        }
-      }
-
-      const courseIdsToEnroll = new Set<string>();
-      for (const item of order.items) {
-        const prod = (item as any).product;
-        if (prod?.courseId) {
-          courseIdsToEnroll.add(prod.courseId);
-        }
-      }
-
-      if (hasCourseAddon && courseIdsToEnroll.size === 0) {
-        const fallbackCourse = await prisma.course.findFirst({
-          where: {
-            OR: [
-              { id: 'hernext-foundation' },
-              { title: { contains: 'HerNext', mode: 'insensitive' } },
-              { title: { contains: 'Girlhood', mode: 'insensitive' } }
-            ]
-          }
-        }) || await prisma.course.findFirst();
-        if (fallbackCourse) courseIdsToEnroll.add(fallbackCourse.id);
-      }
-
-      if (userId && courseIdsToEnroll.size > 0) {
-        for (const cId of courseIdsToEnroll) {
-          const course = await prisma.course.findUnique({ where: { id: cId } });
-          if (course) {
-            await prisma.courseEnrollment.upsert({
-              where: {
-                userId_courseId: {
-                  userId,
-                  courseId: course.id
-                }
-              },
-              create: {
-                userId,
-                courseId: course.id,
-                status: 'ACTIVE',
-                razorpayOrderId: razorpayOrderId || undefined,
-                razorpayPaymentId: razorpayPaymentId || undefined,
-                pricePaid: order.totalAmount,
-                currency: order.currency || 'INR'
-              },
-              update: {
-                status: 'ACTIVE'
-              }
-            });
+      // Auto-enroll in Course if any ordered product (or combo) has a courseId, or legacy addon
+      {
+        let hasCourseAddon = false;
+        if (order.comments) {
+          const parsed = typeof order.comments === 'string' ? JSON.parse(order.comments) : order.comments;
+          if (parsed && typeof parsed === 'object' && (parsed.addonCourse || parsed.courseAddon)) {
+            hasCourseAddon = true;
           }
         }
-      }
-    } catch (e) {
-      logger.error({ e, orderId: order.id }, '[COURSE_ENROLL] Failed to auto-enroll course');
-    }
 
-    if (order.guestEmail) {
-      this._sendPlacedEmail({ ...order, paymentStatus: PaymentStatus.COMPLETED });
-    }
+        const courseIdsToEnroll = new Set<string>();
+        for (const item of order.items) {
+          const prod = (item as any).product;
+          if (prod?.courseId) {
+            courseIdsToEnroll.add(prod.courseId);
+          }
+        }
 
-    // 2. Automatically create program enrollment if ordered item is a program
-    if (userId) {
-      for (const item of order.items) {
-        const prod = (item as any).product as any;
-        if (!prod) continue;
-        const isProg = prod.id.endsWith("-private") || prod.id.endsWith("-group");
-        if (isProg) {
-          const programTitle = prod.id.split("-")[0].toUpperCase();
-          const program = await prisma.program.findFirst({
-            where: { title: { equals: programTitle, mode: "insensitive" } }
-          });
-          if (program) {
-            // Check if already enrolled
-            const existingEnrollment = await prisma.programEnrollment.findUnique({
-              where: {
-                userId_programId: {
+        if (hasCourseAddon && courseIdsToEnroll.size === 0) {
+          const fallbackCourse = await tx.course.findFirst({
+            where: {
+              OR: [
+                { id: 'hernext-foundation' },
+                { title: { contains: 'HerNext', mode: 'insensitive' } },
+                { title: { contains: 'Girlhood', mode: 'insensitive' } }
+              ]
+            }
+          }) || await tx.course.findFirst();
+          if (fallbackCourse) courseIdsToEnroll.add(fallbackCourse.id);
+        }
+
+        if (userId && courseIdsToEnroll.size > 0) {
+          for (const cId of courseIdsToEnroll) {
+            const course = await tx.course.findUnique({ where: { id: cId } });
+            if (course) {
+              await tx.courseEnrollment.upsert({
+                where: {
+                  userId_courseId: {
+                    userId,
+                    courseId: course.id
+                  }
+                },
+                create: {
                   userId,
-                  programId: program.id
+                  courseId: course.id,
+                  status: 'ACTIVE',
+                  razorpayOrderId: razorpayOrderId || undefined,
+                  razorpayPaymentId: razorpayPaymentId || undefined,
+                  pricePaid: order.totalAmount,
+                  currency: order.currency || 'INR'
+                },
+                update: {
+                  status: 'ACTIVE'
                 }
-              }
-            });
-            if (!existingEnrollment) {
-              const newEnrollment = await prisma.programEnrollment.create({
-                data: {
-                  userId,
-                  programId: program.id,
-                  pricePaid: item.price,
-                  status: "ACTIVE",
-                  guestName: order.guestName,
-                  guestEmail: order.guestEmail,
-                }
-              });
-
-              import("../programs/session-notification.service.js").then(({ SessionNotificationService }) => {
-                SessionNotificationService.notifyProgramEnrollment(newEnrollment.id).catch(err => {
-                  logger.error({ err, enrollmentId: newEnrollment.id }, "Failed to dispatch program enrollment notification for shop order");
-                });
               });
             }
           }
         }
       }
-    }
 
-    return updatedOrder;
+
+      // 2. Automatically create program enrollment if ordered item is a program
+      if (userId) {
+        for (const item of order.items) {
+          const prod = (item as any).product as any;
+          if (!prod) continue;
+          const isProg = prod.id.endsWith("-private") || prod.id.endsWith("-group");
+          if (isProg) {
+            const programTitle = prod.id.split("-")[0].toUpperCase();
+            const program = await tx.program.findFirst({
+              where: { title: { equals: programTitle, mode: "insensitive" } }
+            });
+            if (program) {
+              // Check if already enrolled
+              const existingEnrollment = await tx.programEnrollment.findUnique({
+                where: {
+                  userId_programId: {
+                    userId,
+                    programId: program.id
+                  }
+                }
+              });
+              if (!existingEnrollment) {
+                const newEnrollment = await tx.programEnrollment.create({
+                  data: {
+                    userId,
+                    programId: program.id,
+                    pricePaid: item.price,
+                    status: "ACTIVE",
+                    guestName: order.guestName,
+                    guestEmail: order.guestEmail,
+                  }
+                });
+
+                programEnrollmentIds.push(newEnrollment.id);
+              }
+            }
+          }
+        }
+      }
+
+
+      if (order.guestEmail || programEnrollmentIds.length) {
+        await tx.$executeRaw`INSERT INTO "PaidOrderDispatch" ("orderId","programEnrollmentIds")
+          VALUES (${order.id},${programEnrollmentIds}::text[]) ON CONFLICT ("orderId") DO NOTHING`;
+      }
+      return updatedOrder;
+    });
+    return {razorpayOrderId:result.razorpayOrderId,paymentStatus:result.paymentStatus,
+      totalAmount:result.totalAmount,currency:result.currency};
+  }
+
+  static async confirmCapture(razorpayOrderId: string, razorpayPaymentId: string) {
+    const order = await prisma.order.findUnique({where:{razorpayOrderId},
+      select:{paymentMethod:true,paypalOrderId:true,totalAmount:true,currency:true}});
+    if (!order || order.paymentMethod !== "ONLINE" || order.paypalOrderId) throw new AppError("Order not found.",404);
+    if (!env.RAZORPAY_KEY_ID || !env.RAZORPAY_KEY_SECRET) throw new AppError("Verification unavailable.",503);
+    const payment = await razorpay.payments.fetch(razorpayPaymentId);
+    const amount = Math.round(order.totalAmount*100);
+    if (payment.order_id !== razorpayOrderId || payment.currency !== order.currency || payment.amount !== amount) {
+      throw new AppError("Payment does not match the order.",409);
+    }
+    if (payment.status === "authorized" || payment.status === "created") {
+      return {razorpayOrderId,paymentStatus:"PENDING",totalAmount:order.totalAmount,currency:order.currency};
+    }
+    if (!matchesCapture(payment,{orderId:razorpayOrderId,paymentId:razorpayPaymentId,amount,currency:order.currency ?? "INR"})) {
+      throw new AppError("Payment capture could not be confirmed.",409);
+    }
+    return this.completeOrder(razorpayOrderId,razorpayPaymentId);
   }
 
   static async verifyPayment(data: {
@@ -814,29 +660,10 @@ export class ShopService {
   }) {
     const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = data;
 
-    // Bypass verification signature check for simulated and Stripe payments
-    if (razorpayOrderId.startsWith("INT_MOCK_") || razorpayOrderId.startsWith("STRIPE_")) {
-      return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+    if (!authenticSignature(env.RAZORPAY_KEY_SECRET,razorpayOrderId + "|" + razorpayPaymentId,razorpaySignature)) {
+      throw new AppError("Invalid payment signature.",401);
     }
-
-    const body = razorpayOrderId + "|" + razorpayPaymentId;
-    const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
-      .update(body.toString())
-      .digest("hex");
-
-    if (expectedSignature === razorpaySignature) {
-      return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-    } else {
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
-      }
-      throw new Error("Payment verification failed: Invalid signature");
-    }
+    return this.confirmCapture(razorpayOrderId,razorpayPaymentId);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1488,81 +1315,55 @@ export class ShopService {
   }
 
   static async updateStatus(id: string, nextStatus: OrderStatus, awbNumber?: string) {
-    const order = await prisma.order.findUnique({ where: { id } });
-    if (!order) throw new Error("Order not found");
-
-    if (!this.isValidTransition(order.orderStatus, nextStatus)) {
-      throw new Error(`Invalid status transition from ${order.orderStatus} to ${nextStatus}`);
-    }
-
-    // If cancelled, restore stock
-    if (nextStatus === OrderStatus.CANCELLED) {
-      const items = await prisma.orderItem.findMany({ where: { orderId: id } });
-      return await prisma.$transaction(async (tx) => {
-        for (const item of items) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { increment: item.quantity } }
-          });
+    const updated = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT id FROM "Order" WHERE id=${id} FOR UPDATE`;
+      const order = await tx.order.findUnique({where:{id},include:{items:{include:{product:true}}}});
+      if (!order) throw new AppError("Order not found.",404);
+      if (!this.isValidTransition(order.orderStatus,nextStatus)) throw new AppError("Invalid order status transition.",409);
+      if (order.paymentMethod === "ONLINE") {
+        if (nextStatus === "CANCELLED" && order.paymentStatus === "COMPLETED") {
+          throw new AppError("Reconcile the paid order through the refund workflow.",409);
         }
-        return await tx.order.update({
-          where: { id },
-          data: { orderStatus: nextStatus }
-        });
-      });
-    } else {
-      const updateData: any = { orderStatus: nextStatus };
-      if (nextStatus === OrderStatus.SHIPPED && awbNumber?.trim()) {
-        updateData.awbNumber = awbNumber.trim();
-      }
-
-      const updated = await prisma.order.update({
-        where: { id },
-        data: updateData,
-        include: { items: { include: { product: true } } }
-      });
-
-      if (updated.guestEmail) {
-        if (nextStatus === OrderStatus.SHIPPED) {
-          this._sendShippedEmail(updated);
-        } else if (nextStatus === OrderStatus.DELIVERED) {
-          this._sendDeliveredEmail(updated);
+        if (["PROCESSING","SHIPPED","DELIVERED"].includes(nextStatus) &&
+            (order.paymentStatus !== "COMPLETED" || order.orderStatus === "ON_HOLD")) {
+          throw new AppError("Resolve payment or stock before fulfilment.",409);
         }
       }
-      return updated;
-    }
+      if (nextStatus === "CANCELLED" && order.paymentMethod === "COD") {
+        for (const item of order.items) {
+          if (item.product?.format !== "DIGITAL") {
+            await tx.product.update({where:{id:item.productId},data:{stock:{increment:item.quantity}}});
+          }
+        }
+      }
+      return tx.order.update({where:{id},data:{orderStatus:nextStatus,
+        ...(nextStatus==="SHIPPED" && awbNumber?.trim() ? {awbNumber:awbNumber.trim()} : {}),
+      },include:{items:{include:{product:true}}}});
+    });
+    if (updated.guestEmail && nextStatus==="SHIPPED") void this._sendShippedEmail(updated);
+    if (updated.guestEmail && nextStatus==="DELIVERED") void this._sendDeliveredEmail(updated);
+    return updated;
   }
 
-  static async handleWebhook(body: string, signature: string) {
-    const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET || "")
-      .update(body)
-      .digest("hex");
-
-    if (expectedSignature !== signature) {
-      throw new Error("Invalid webhook signature");
-    }
-
-    const event = JSON.parse(body);
-
-    if (event.event === "order.paid") {
-      const { id: razorpayOrderId } = event.payload.order.entity;
-      const { id: razorpayPaymentId } = event.payload.payment.entity;
-
-      await this.completeOrder(razorpayOrderId, razorpayPaymentId);
-    } else if (event.event === "payment.failed") {
-      const { order_id: razorpayOrderId } = event.payload.payment.entity;
-
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
+  static async handleWebhook(body: Buffer | undefined, signature: string) {
+    if (!env.RAZORPAY_WEBHOOK_SECRET?.trim()) throw new AppError("Webhook verification unavailable.",503);
+    if (!body || !authenticSignature(env.RAZORPAY_WEBHOOK_SECRET,body,signature)) throw new AppError("Invalid webhook signature.",401);
+    let event;
+    try { event = JSON.parse(body.toString("utf8")); }
+    catch { throw new AppError("Invalid webhook event.",400); }
+    if (event?.event === "order.paid" || event?.event === "payment.captured") {
+      const payment = event.payload?.payment?.entity;
+      if (typeof payment?.id !== "string" || typeof payment?.order_id !== "string" ||
+          (event.event === "order.paid" && event.payload?.order?.entity?.id !== payment.order_id)) {
+        throw new AppError("Invalid payment event.",400);
       }
+      const exists = await prisma.order.findUnique({where:{razorpayOrderId:payment.order_id},select:{id:true}});
+      if (!exists) return {received:true};
+      const result = await this.confirmCapture(payment.order_id,payment.id);
+      if (result.paymentStatus === "PENDING") throw new AppError("Capture is pending.",503);
     }
-
-    return { received: true };
+    // A failed attempt does not decide the state of the entire order.
+    return {received:true};
   }
 
   static async getReceipt(userId: string, orderId: string) {
@@ -1694,9 +1495,13 @@ export class ShopService {
     return this._sendPlacedEmail(order);
   }
 
-  private static async _sendPlacedEmail(order: any) {
+  static async sendPaidOrderReceipt(order: any) {
+    return this._sendPlacedEmail(order,true);
+  }
+
+  private static async _sendPlacedEmail(order: any, emailOnly = false) {
     try {
-      logger.info({ orderId: order.id, to: order.guestEmail }, "[EMAIL] Attempting to send Placed email");
+      if (!order.guestEmail) return;
 
       const orderDate = new Date(order.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
       const address = {
@@ -1760,11 +1565,13 @@ export class ShopService {
         view_order_url: viewOrderUrl
       });
 
-      logger.info({ orderId: order.id, messageId: res?.messageId }, "[EMAIL] Placed email sent successfully");
+      if (emailOnly && !res?.messageId) throw new Error("Order email delivery unavailable");
     } catch (err: any) {
-      logger.error({ err, orderId: order.id }, "[EMAIL] Failed to send Placed email");
+      if (emailOnly) throw err;
+      logger.error({ orderId: order.id }, "[EMAIL] Failed to send Placed email");
     }
 
+    if (emailOnly) return;
     try {
       if (order.guestPhone) {
         const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Gigi Book").join(", ");

@@ -4,7 +4,7 @@ import { ensureCourseSeeded } from "./course.seed.js";
 import { env } from "../../config/env.js";
 import { normalizePhone, phonesMatch } from "../../common/utils/phone.js";
 import Razorpay from "razorpay";
-import crypto from "crypto";
+import { authenticSignature, matchesCapture } from "../shop/payment-integrity.js";
 
 const COURSE_ID = "hernext-foundation";
 
@@ -401,7 +401,7 @@ export class CourseService {
 
     let progress = null;
     let activityResult = null;
-    let journalEntry = null;
+
 
     if (learnerId && parentUserId) {
       await assertLearnerOwnership(learnerId, parentUserId);
@@ -413,10 +413,7 @@ export class CourseService {
           where: { learnerId_activityId: { learnerId, activityId: lesson.activity.id } },
         });
       }
-      journalEntry = await prisma.learnerJournalEntry.findFirst({
-        where: { learnerId, lessonId },
-        select: { id: true, text: true, updatedAt: true },
-      });
+
     }
 
     // Also include sibling lessons in chapter + next lesson pointer
@@ -432,7 +429,7 @@ export class CourseService {
       lesson,
       progress,
       activityResult,
-      journalEntry,
+      journalEntry: null,
       prevLesson,
       nextLesson,
     };
@@ -469,10 +466,7 @@ export class CourseService {
       petalsAwarded += await awardPetalsOnce(learnerId, "lesson_step_completed", 10, `${lessonId}:watch`);
     }
 
-    const mergedAnswers = {
-      ...((existing?.pauseThinkAnswers as Record<string, any>) || {}),
-      ...(payload.pauseThinkAnswers || {}),
-    };
+
 
     const progress = await prisma.learnerLessonProgress.upsert({
       where: { learnerId_lessonId: { learnerId, lessonId } },
@@ -480,7 +474,6 @@ export class CourseService {
         watchPositionS: Math.max(0, Math.round(payload.watchPositionS)),
         watchPercent: nextPercent,
         stepsDone: Array.from(prevSteps),
-        pauseThinkAnswers: mergedAnswers,
       },
       create: {
         learnerId,
@@ -488,7 +481,6 @@ export class CourseService {
         watchPositionS: Math.max(0, Math.round(payload.watchPositionS)),
         watchPercent: nextPercent,
         stepsDone: Array.from(prevSteps),
-        pauseThinkAnswers: mergedAnswers,
       },
     });
 
@@ -521,14 +513,12 @@ export class CourseService {
       where: { learnerId_activityId: { learnerId, activityId: activity.id } },
       update: {
         score: Math.max(0, Math.round(payload.score)),
-        flags,
         completedAt: new Date(),
       },
       create: {
         learnerId,
         activityId: activity.id,
         score: Math.max(0, Math.round(payload.score)),
-        flags,
       },
     });
 
@@ -615,7 +605,7 @@ export class CourseService {
     parentUserId: string,
     lessonId: string,
     payload: {
-      journalText?: string;
+
       quickCheckAnswers?: Record<string, any>;
     }
   ) {
@@ -641,7 +631,6 @@ export class CourseService {
       where: { learnerId_lessonId: { learnerId, lessonId } },
       update: {
         stepsDone: Array.from(steps),
-        reflectAnswers: payload.quickCheckAnswers || {},
         completedAt: existing?.completedAt || new Date(),
       },
       create: {
@@ -649,37 +638,9 @@ export class CourseService {
         lessonId,
         watchPercent: 100,
         stepsDone: Array.from(steps),
-        reflectAnswers: payload.quickCheckAnswers || {},
         completedAt: new Date(),
       },
     });
-
-    // Save private journal entry if provided (strictly private to learner)
-    if (payload.journalText && payload.journalText.trim().length > 0) {
-      const existingJournal = await prisma.learnerJournalEntry.findFirst({
-        where: { learnerId, lessonId },
-      });
-      const colors = (lesson.chapter.colors as Record<string, string>) || {};
-      const reflectConfig = (lesson.reflect as Record<string, any>) || {};
-      if (existingJournal) {
-        await prisma.learnerJournalEntry.update({
-          where: { id: existingJournal.id },
-          data: { text: payload.journalText.trim() },
-        });
-      } else {
-        await prisma.learnerJournalEntry.create({
-          data: {
-            learnerId,
-            lessonId,
-            chapterTitle: lesson.chapter.worldName.toUpperCase(),
-            chapterColor: colors.ink || "#5A4385",
-            prompt: reflectConfig.journal_prompt || null,
-            text: payload.journalText.trim(),
-            stickerIndex: 1,
-          },
-        });
-      }
-    }
 
     let petalsAwarded = 0;
     petalsAwarded += await awardPetalsOnce(learnerId, "lesson_step_completed", 10, `${lessonId}:reflect`);
@@ -713,12 +674,6 @@ export class CourseService {
     }
     if (updatedCompleted.length >= 15) {
       const b = await awardBadgeOnce(learnerId, "badge-full-bloom");
-      if (b) badgesEarned.push(b);
-    }
-
-    const journalCount = await prisma.learnerJournalEntry.count({ where: { learnerId } });
-    if (journalCount >= 5) {
-      const b = await awardBadgeOnce(learnerId, "badge-reflective-writer");
       if (b) badgesEarned.push(b);
     }
 
@@ -788,7 +743,6 @@ export class CourseService {
       data: {
         learnerId,
         checkinId,
-        answers,
         score,
         passed,
       },
@@ -861,7 +815,7 @@ export class CourseService {
     await ensureCourseSeeded();
     const learner = await assertLearnerOwnership(learnerId, parentUserId);
 
-    const [course, progressRows, checkinRows, badgeAwards, ledgerSum] = await Promise.all([
+    const [course, progressRows, badgeAwards] = await Promise.all([
       prisma.course.findUnique({
         where: { id: COURSE_ID },
         include: {
@@ -872,7 +826,6 @@ export class CourseService {
                 orderBy: { sortOrder: "asc" },
                 include: { activity: true },
               },
-              checkin: true,
             },
           },
         },
@@ -884,49 +837,23 @@ export class CourseService {
           watchPercent: true,
           stepsDone: true,
           completedAt: true,
-          updatedAt: true,
-        },
-      }),
-      prisma.learnerCheckinAttempt.findMany({
-        where: { learnerId },
-        orderBy: { createdAt: "desc" },
-        select: {
-          checkinId: true,
-          score: true,
-          passed: true,
-          createdAt: true,
         },
       }),
       prisma.learnerBadgeAward.findMany({
-        where: { learnerId },
+        where: { learnerId, sharedWithParent: true, badge: { shownToParent: true } },
         include: { badge: true },
         orderBy: { awardedAt: "desc" },
-      }),
-      prisma.learnerPetalLedger.aggregate({
-        where: { learnerId },
-        _sum: { delta: true },
       }),
     ]);
 
     const lessons = course?.chapters.flatMap((chapter) => chapter.lessons) ?? [];
     const lessonsById = new Map(lessons.map((lesson) => [lesson.id, lesson]));
     const completedSet = new Set((learner.completedLessons ?? []).filter((id) => lessonsById.has(id)));
-    let watchedSeconds = 0;
-    let missingDuration = false;
     for (const p of progressRows) {
       const lesson = lessonsById.get(p.lessonId);
       if (!lesson) continue;
       if (p.completedAt || ["watch", "play", "discover", "reflect"].every((step) => p.stepsDone.includes(step))) {
         completedSet.add(p.lessonId);
-      }
-      if (p.watchPercent > 0) {
-        const video = lesson.video as { duration_seconds?: unknown } | null;
-        const duration = video?.duration_seconds;
-        if (typeof duration === "number" && Number.isFinite(duration) && duration > 0) {
-          watchedSeconds += Math.min(p.watchPercent, 100) * duration / 100;
-        } else {
-          missingDuration = true;
-        }
       }
     }
 
@@ -934,21 +861,9 @@ export class CourseService {
     const completedCount = completedSet.size;
     const percentComplete = totalLessons ? Math.round((completedCount / totalLessons) * 100) : 0;
 
-    const passedCheckins = new Set<string>();
-    const bestScores: Record<string, number> = {};
-    for (const att of checkinRows) {
-      if (att.passed) passedCheckins.add(att.checkinId);
-      const prevBest = bestScores[att.checkinId];
-      if (prevBest === undefined || att.score > prevBest) {
-        bestScores[att.checkinId] = att.score;
-      }
-    }
-
     const chapterSummaries = (course?.chapters || []).map((ch) => {
       const chCompleted = ch.lessons.filter((l) => completedSet.has(l.id)).length;
       const chTotal = ch.lessons.length;
-      const checkinPassed = ch.checkinId ? passedCheckins.has(ch.checkinId) : false;
-      const bestScore = ch.checkinId ? bestScores[ch.checkinId] : undefined;
 
       return {
         id: ch.id,
@@ -962,8 +877,6 @@ export class CourseService {
         completedLessons: chCompleted,
         totalLessons: chTotal,
         percent: chTotal ? Math.round((chCompleted / chTotal) * 100) : 0,
-        checkinPassed,
-        bestCheckinScore: bestScore ?? null,
         lessons: ch.lessons.map((l) => ({
           id: l.id,
           code: l.code,
@@ -985,16 +898,13 @@ export class CourseService {
         id: learner.id,
         name: learner.name,
         age: learner.age,
-        petalsCount: Math.max(learner.petalsCount || 0, ledgerSum._sum.delta || 0),
         flowersCount: completedCount,
-        streakDays: learner.streakDays || 0,
-        lastActiveAt: learner.lastActiveAt,
       },
       metrics: {
         completedLessons: completedCount,
         totalLessons,
         percentComplete,
-        estimatedMinutesLearned: missingDuration ? null : Math.round(watchedSeconds / 60),
+        estimatedMinutesLearned: null,
         earnedBadgesCount: badgeAwards.length,
         totalBadgesCount: totalBadges,
       },
@@ -1255,7 +1165,7 @@ export class CourseService {
     let rzpOrderDetails: any = null;
     const resolvedCurrency = (data.currency || "INR").toUpperCase();
 
-    let finalPrice = data.amount;
+    let finalPrice: number | undefined;
     if (plan === "reader") {
       if (resolvedCurrency !== "INR") {
         throw new AppError("The Gigi book reader price is available in INR only.", 400);
@@ -1333,14 +1243,8 @@ export class CourseService {
       throw new AppError("Missing Razorpay verification data.", 400);
     }
 
-    const body = `${razorpayOrderId}|${razorpayPaymentId}`;
-    const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
-      .update(body)
-      .digest("hex");
-
-    if (expectedSignature !== razorpaySignature) {
-      throw new AppError("Invalid payment signature.", 400);
+    if (!authenticSignature(env.RAZORPAY_KEY_SECRET,razorpayOrderId + "|" + razorpayPaymentId,razorpaySignature)) {
+      throw new AppError("Invalid payment signature.",401);
     }
 
     const enrollment = await prisma.courseEnrollment.findFirst({
@@ -1350,14 +1254,22 @@ export class CourseService {
       throw new AppError("Enrollment not found for this order.", 404);
     }
 
-    await prisma.courseEnrollment.update({
-      where: { id: enrollment.id },
+    if (enrollment.status === "ACTIVE" && enrollment.razorpayPaymentId === razorpayPaymentId) {
+      return {success:true,message:"Payment already verified"};
+    }
+    const gateway = new Razorpay({key_id:env.RAZORPAY_KEY_ID || "",key_secret:env.RAZORPAY_KEY_SECRET || ""});
+    const payment = await gateway.payments.fetch(razorpayPaymentId);
+    if (!matchesCapture(payment,{orderId:razorpayOrderId,paymentId:razorpayPaymentId,
+      amount:Math.round(enrollment.pricePaid*100),currency:enrollment.currency})) throw new AppError("Payment capture could not be confirmed.",409);
+    const updated = await prisma.courseEnrollment.updateMany({
+      where: { id: enrollment.id, razorpayOrderId, status:"PENDING" },
       data: {
         status: "ACTIVE",
         razorpayPaymentId,
       },
     });
 
+    if (!updated.count) throw new AppError("Enrollment payment requires reconciliation.",409);
     return { success: true, message: "Payment verified and course activated" };
   }
 
