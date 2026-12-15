@@ -1,6 +1,9 @@
 import { Router } from "express";
 import { ParentController } from "./parent.controller.js";
+import { ParentSpaceController } from "./parent-space.controller.js";
+import { RewardsController } from "../rewards/rewards.controller.js";
 import { requireAuth } from "../../common/middleware/requireAuth.js";
+import { requireParentAccess } from "../../common/middleware/parentAccess.js";
 
 const router = Router();
 
@@ -37,5 +40,22 @@ router.patch("/expert-sessions/:id/reschedule", ParentController.rescheduleExper
 router.get("/bookmarks", ParentController.getBookmarks);
 router.post("/resources/:id/bookmark", ParentController.bookmarkResource);
 router.delete("/resources/:id/bookmark", ParentController.unbookmarkResource);
+
+// Parent Space Orders, Refunds, Settings & Help (auth required)
+router.get("/dashboard-access", ParentSpaceController.getDashboardAccess);
+router.get("/orders-summary", requireParentAccess, ParentSpaceController.getOrdersSummary);
+router.post("/orders/:orderId/refund", requireParentAccess, ParentSpaceController.requestRefund);
+router.post("/orders/:orderId/report", requireParentAccess, ParentSpaceController.reportOrderIssue);
+router.patch("/orders/:orderId/address", requireParentAccess, ParentSpaceController.updateOrderAddress);
+
+router.get("/settings", requireParentAccess, ParentSpaceController.getSettings);
+router.patch("/settings", requireParentAccess, ParentSpaceController.updateSettings);
+router.post("/settings/change-pin", requireParentAccess, ParentSpaceController.changePin);
+router.patch("/learners/:learnerId", requireParentAccess, ParentSpaceController.updateLearner);
+router.delete("/learners/:learnerId/health-answers", requireParentAccess, ParentSpaceController.clearHealthAnswers);
+router.get("/learners/:learnerId/growth-report", requireParentAccess, RewardsController.getGrowthReport);
+router.delete("/learners/:learnerId", requireParentAccess, ParentSpaceController.deleteLearner);
+
+router.post("/support/concern", ParentSpaceController.submitConcern);
 
 export default router;

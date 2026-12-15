@@ -52,10 +52,20 @@ const normalizedIndiaStates = new Set(
   INDIA_STATES.map((s) => s.toLowerCase().replace(/[^a-z0-9]/g, ""))
 );
 
-export const orderItemSchema = z.object({
-  bookId: z.string().min(1, "Product ID is required"),
-  quantity: z.number().int("Quantity must be a valid integer").min(1, "Quantity must be at least 1").max(50, "Quantity is too large"),
-});
+export const orderItemSchema = z
+  .object({
+    productId: z.string().min(1).optional(),
+    bookId: z.string().min(1).optional(),
+    quantity: z.number().int("Quantity must be a valid integer").min(1, "Quantity must be at least 1").max(50, "Quantity is too large"),
+  })
+  .refine((item) => Boolean(item.productId || item.bookId), {
+    message: "Product ID is required",
+    path: ["productId"],
+  })
+  .transform((item) => ({
+    productId: (item.productId || item.bookId) as string,
+    quantity: item.quantity,
+  }));
 
 export const createOrderBodySchema = z.object({
   userId: z.string().optional().nullable(),
@@ -80,7 +90,7 @@ export const createOrderBodySchema = z.object({
 
   // Validate Name if provided
   if (data.guestName && data.guestName.trim().length > 0) {
-    if (!/^[a-zA-Z\s\.\'\-]{2,60}$/.test(data.guestName.trim())) {
+    if (!/^[a-zA-Z0-9\s.',\-]{2,100}$/.test(data.guestName.trim())) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: "Invalid name",
@@ -91,11 +101,13 @@ export const createOrderBodySchema = z.object({
 
   // Validate Phone if provided
   if (data.guestPhone && data.guestPhone.trim().length > 0) {
-    const cleanPhone = data.guestPhone.replace(/[\s\-\(\)\.]/g, "");
+    let cleanPhone = data.guestPhone.replace(/[\s\-\(\)\.]/g, "");
+    if (cleanPhone.startsWith("0") && cleanPhone.length === 11) { cleanPhone = cleanPhone.slice(1); }
     const isIndia = country === "IN" || (cleanPhone.startsWith("+91") && country !== "US" && country !== "UK" && country !== "GB");
     
     if (isIndia) {
-      if (!IN_PHONE_REGEX.test(cleanPhone)) {
+      const validIndian = IN_PHONE_REGEX.test(cleanPhone) || /^\d{10}$/.test(cleanPhone) || /^(\+91|91)?[6-9]\d{9}$/.test(cleanPhone);
+      if (!validIndian) {
         ctx.addIssue({
           code: z.ZodIssueCode.custom,
           message: "Invalid mobile number",

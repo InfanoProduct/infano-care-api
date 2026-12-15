@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { OnboardingService } from "./onboarding.service.js";
 import { z } from "zod";
+import { clearParentAccess, getParentAccess, grantParentAccess, revokeParentAccess } from "../../common/middleware/parentAccess.js";
 
 const personalizationSchema = z.object({
   goals:              z.array(z.string()).optional().default([]),
@@ -69,7 +70,89 @@ export class OnboardingController {
 
   static async completeOnboarding(req: Request, res: Response, next: NextFunction) {
     try {
-      const result = await OnboardingService.completeOnboarding((req as any).userId);
+      const result = await OnboardingService.completeOnboarding((req as any).user?.id || (req as any).userId);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async saveParentConsent(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.saveParentConsent(userId, req.body);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async saveDaughterProfile(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.saveDaughterProfile(userId, req.body);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async saveParentSpace(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.saveParentSpace(userId, req.body);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async verifyParentPin(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const { pin } = req.body;
+      const grant = await grantParentAccess(req, () => OnboardingService.verifyParentPin(userId, pin));
+      res.status(200).json({ success: true, verified: true, ...grant });
+    } catch (e) { next(e); }
+  }
+
+  static async getLearners(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.getLearners(userId);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async getParentAccess(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.set("Cache-Control", "no-store").json(await getParentAccess(req));
+    } catch (error) { next(error); }
+  }
+
+  static async leaveParentSpace(req: Request, res: Response, next: NextFunction) {
+    try {
+      const access = await getParentAccess(req);
+      if (access.unlocked && !access.remember && req.authSessionId) {
+        await clearParentAccess(req.authSessionId);
+      }
+      res.sendStatus(204);
+    } catch (error) { next(error); }
+  }
+
+  static async getOnboardingStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.getOnboardingStatus(userId);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async requestPinReset(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.requestPinReset(userId);
+      res.status(200).json(result);
+    } catch (e) { next(e); }
+  }
+
+  static async confirmPinReset(req: Request, res: Response, next: NextFunction) {
+    try {
+      const userId = (req as any).user?.id || (req as any).userId;
+      const result = await OnboardingService.confirmPinReset(userId, req.body);
+      await revokeParentAccess(userId);
       res.status(200).json(result);
     } catch (e) { next(e); }
   }

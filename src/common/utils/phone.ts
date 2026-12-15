@@ -22,11 +22,24 @@ export function normalizePhone(phone: string): string {
   if (/^\+91\d{10}$/.test(cleaned)) {
     return cleaned;
   }
-  
+
   // If it's 91 followed by 10 digits (no +)
   if (/^91\d{10}$/.test(cleaned)) {
     return `+${cleaned}`;
   }
 
   return cleaned;
+}
+
+export function phonesMatch(first?: string | null, second?: string | null): boolean {
+  if (!first || !second) return false;
+
+  const normalizedFirst = normalizePhone(first);
+  const normalizedSecond = normalizePhone(second);
+  if (!normalizedFirst || !normalizedSecond) return false;
+
+  return normalizedFirst === normalizedSecond
+    || normalizedFirst.replace(/^\+91/, '') === normalizedSecond.replace(/^\+91/, '')
+    || normalizedFirst === `+91${normalizedSecond.replace(/^\+91/, '')}`
+    || normalizedSecond === `+91${normalizedFirst.replace(/^\+91/, '')}`;
 }

@@ -1,38 +1,31 @@
 import { Request, Response, NextFunction } from "express";
 import { ShopService } from "./shop.service.js";
+import { buildMerchantFeedXml } from "./merchant-feed.js";
 
 export class ShopController {
-  static async getBooks(_req: Request, res: Response, next: NextFunction) {
+  static async getProducts(_req: Request, res: Response, next: NextFunction) {
     try {
       res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      const books = await ShopService.getBooks();
-      res.status(200).json(books);
+      const products = await ShopService.getProducts();
+      res.status(200).json(products);
     } catch (error) {
       next(error);
     }
   }
 
-  static async getBook(req: Request, res: Response, next: NextFunction) {
+  static async getProduct(req: Request, res: Response, next: NextFunction) {
     try {
       res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      const book = await ShopService.getBook(req.params.id as string);
-      if (!book) return res.status(404).json({ message: "Book not found" });
-      res.status(200).json(book);
+      const product = await ShopService.getProduct(req.params.id as string);
+      if (!product) return res.status(404).json({ message: "Product not found" });
+      res.status(200).json(product);
     } catch (error) {
       next(error);
     }
   }
 
-  static async getWebinarBySlug(req: Request, res: Response, next: NextFunction) {
-    try {
-      res.setHeader("Cache-Control", "no-cache, must-revalidate");
-      const webinar = await ShopService.getWebinarBySlug(req.params.slug as string);
-      if (!webinar) return res.status(404).json({ message: "Webinar not found" });
-      res.status(200).json(webinar);
-    } catch (error) {
-      next(error);
-    }
-  }
+  static getBooks = ShopController.getProducts;
+  static getBook = ShopController.getProduct;
 
   static async validateCoupon(req: Request, res: Response, next: NextFunction) {
     try {
@@ -138,6 +131,18 @@ export class ShopController {
     }
   }
 
+  static async getReceipt(req: Request, res: Response, next: NextFunction) {
+    try {
+      const orderId = req.params.orderId;
+      const receipt = typeof orderId === "string" ? await ShopService.getReceipt(req.userId!, orderId) : null;
+      if (!receipt) {
+        res.status(404).json({ error: "Order not found." });
+        return;
+      }
+      res.set("Cache-Control", "no-store").json(receipt);
+    } catch (error) { next(error); }
+  }
+
   static async adminGetRazorpayTransactions(req: Request, res: Response, next: NextFunction) {
     try {
       const { from, to } = req.query;
@@ -214,6 +219,22 @@ export class ShopController {
       }
       const result = await ShopService.handlePaypalWebhook(rawBody, req.headers);
       res.status(200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /shop/feed.xml
+   * Google Merchant Center RSS 2.0 XML product feed for all active products & offerings.
+   */
+  static async getMerchantFeedXml(req: Request, res: Response, next: NextFunction) {
+    try {
+      const siteUrl = (req.query.siteUrl as string) || process.env.FRONTEND_URL || "https://infano.care";
+      const xml = await buildMerchantFeedXml(siteUrl);
+      res.setHeader("Content-Type", "application/xml; charset=utf-8");
+      res.setHeader("Cache-Control", "public, max-age=1800");
+      res.status(200).send(xml);
     } catch (error) {
       next(error);
     }
