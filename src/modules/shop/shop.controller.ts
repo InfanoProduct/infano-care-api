@@ -29,8 +29,18 @@ export class ShopController {
 
   static async validateCoupon(req: Request, res: Response, next: NextFunction) {
     try {
-      const { code, amount } = req.body;
-      const result = await ShopService.validateCoupon(code, amount);
+      const { code, amount, items } = req.body ?? {};
+      const computedAmount =
+        typeof amount === "number" && Number.isFinite(amount)
+          ? amount
+          : Array.isArray(items)
+            ? items.reduce(
+                (sum: number, item: any) =>
+                  sum + Number(item?.price || 0) * Number(item?.quantity || 1),
+                0
+              )
+            : 0;
+      const result = await ShopService.validateCoupon(String(code || ""), computedAmount);
       res.status(200).json(result);
     } catch (error: any) {
       res.status(400).json({ message: error.message });

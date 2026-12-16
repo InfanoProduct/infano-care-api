@@ -38,7 +38,7 @@ export const OFFERINGS: Offering[] = [
   {
     "key": "book",
     "name": "The Awkward Age book",
-    "short": "Printed book",
+    "short": "Paperback book",
     "ageBand": "10–14",
     "bg": "#E3DAF5",
     "ink": "#5A4385",
@@ -731,7 +731,7 @@ export const BADGES: BadgeDef[] = [
     "id": "badge-page-turner",
     "offering": "book",
     "name": "Page Turner",
-    "howToEarn": "Tick 3 chapters in your printed book",
+    "howToEarn": "Tick 3 chapters in your paperback book",
     "icon": "book",
     "bg": "#E3DAF5",
     "ink": "#5A4385",
