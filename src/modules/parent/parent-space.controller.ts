@@ -49,13 +49,35 @@ export class ParentSpaceController {
         Array.isArray(product.bundleItems) ? product.bundleItems : [])];
       const hasOffering = (type: string) => offerings.some((offering) =>
         offering && typeof offering === "object" && "type" in offering && offering.type === type);
+      const hasWorkbook = offerings.some((offering) =>
+        offering && typeof offering === "object" && (
+          ("type" in offering && offering.type === "WORKBOOK") ||
+          ("slug" in offering && typeof offering.slug === "string" && offering.slug.includes("workbook"))
+        )
+      );
+      const hasBubble = offerings.some((offering) =>
+        offering && typeof offering === "object" &&
+        "slug" in offering && typeof offering.slug === "string" && offering.slug.includes("bubble")
+      );
       res.set("Cache-Control", "no-store").json({
         hasCourse: summary.courseEnrollments.some((enrollment) => enrollment.status === "ACTIVE") ||
           hasOffering("COURSE") || products.some((product) => product.slug?.includes("hernext")),
-        hasEbook: hasOffering("EBOOK"),
+        hasEbook: offerings.some((offering) =>
+          offering && typeof offering === "object" && (
+            ("type" in offering && offering.type === "EBOOK") ||
+            ("slug" in offering && typeof offering.slug === "string" && offering.slug.includes("awkward-age-ebook"))
+          )
+        ),
         hasDigital: summary.orders.some((order) => order.paymentStatus === "COMPLETED" && !order.hasPhysicalItems) ||
           products.some((product) => product.format === "DIGITAL" || product.format === "HYBRID"),
-        hasBook: summary.orders.some((order) => order.items.some((item) => item.product?.type === "BOOK")),
+        hasBook: offerings.some((offering) =>
+          offering && typeof offering === "object" && (
+            ("type" in offering && offering.type === "BOOK") ||
+            ("slug" in offering && typeof offering.slug === "string" && offering.slug.includes("awkward-age-book"))
+          )
+        ),
+        hasWorkbook,
+        hasBubble,
         hasRefund: summary.refunds.length > 0,
       });
     } catch (error) { next(error); }
