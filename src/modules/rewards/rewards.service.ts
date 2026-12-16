@@ -87,7 +87,7 @@ export const FAMILY_SHOP_PRODUCTS = [
     id: "prod-book",
     type: "offering" as const,
     offeringKey: "book" as OfferingKey,
-    title: "The Awkward Age (Printed Book)",
+    title: "The Awkward Age (Paperback Book)",
     subtitle: "Illustrated hardcover delivered to your door",
     ageBand: "10–14",
     mrpInr: 799,
@@ -124,7 +124,7 @@ export const FAMILY_SHOP_PRODUCTS = [
     type: "bundle" as const,
     offeringKey: null,
     title: "Complete Growing-Up Bundle",
-    subtitle: "HerNext Course + eBook + Printed Book + Gigi’s Field Guide",
+    subtitle: "HerNext Course + eBook + Paperback Book + Gigi’s Field Guide",
     ageBand: "10–14",
     mrpInr: 3596,
     priceInr: 2199,
@@ -189,36 +189,51 @@ export class RewardsService {
 
     const have = new Set(existing.map((e) => e.offeringKey));
     const toUpsert: Array<{ offeringKey: string; status: string; sourceOrderId?: string }> = [];
+    const queueOffering = (offeringKey: string, status: string, sourceOrderId?: string) => {
+      if (have.has(offeringKey)) return;
+      have.add(offeringKey);
+      toUpsert.push({ offeringKey, status, sourceOrderId });
+    };
 
-    if (enrollments.length > 0 && !have.has("course")) {
-      toUpsert.push({ offeringKey: "course", status: "active" });
+    if (enrollments.length > 0) {
+      queueOffering("course", "active");
     }
+
+    const syncProductEntry = (
+      entry: { slug?: string | null; title?: string | null; type?: string | null },
+      delivered: boolean,
+      orderId: string
+    ) => {
+      const slug = (entry.slug || "").toLowerCase();
+      const name = (entry.title || "").toLowerCase();
+      const type = (entry.type || "").toUpperCase();
+
+      if (type === "COURSE" || slug.includes("hernext")) {
+        queueOffering("course", "active", orderId);
+      } else if (slug.includes("bubble") || name.includes("my bubble")) {
+        queueOffering("bubble", "active", orderId);
+      } else if (type === "EBOOK" || ((slug.includes("awkward-age") || name.includes("awkward age")) && slug.includes("ebook"))) {
+        queueOffering("ebook", "active", orderId);
+      } else if (type === "WORKBOOK" || slug.includes("workbook") || slug.includes("field-guide") || name.includes("field guide")) {
+        queueOffering("wb", delivered ? "active" : "awaiting_delivery", orderId);
+      } else if (type === "BOOK" || slug.includes("awkward-age") || name.includes("awkward age")) {
+        queueOffering("book", delivered ? "active" : "awaiting_delivery", orderId);
+      }
+    };
 
     for (const order of orders) {
       const delivered = order.orderStatus === "DELIVERED";
       for (const item of order.items) {
-        const slug = (item.product?.slug || "").toLowerCase();
-        const name = (item.product?.title || "").toLowerCase();
-        if ((slug.includes("awkward-age") || name.includes("awkward age")) && slug.includes("ebook")) {
-          if (!have.has("ebook")) toUpsert.push({ offeringKey: "ebook", status: "active", sourceOrderId: order.id });
-        } else if (slug.includes("awkward-age") || name.includes("awkward age")) {
-          if (!have.has("book")) {
-            toUpsert.push({
-              offeringKey: "book",
-              status: delivered ? "active" : "awaiting_delivery",
-              sourceOrderId: order.id,
-            });
+        if (!item.product) continue;
+        const bundleItems = Array.isArray(item.product.bundleItems)
+          ? (item.product.bundleItems as Array<{ slug?: string; title?: string; type?: string }>)
+          : [];
+        if (bundleItems.length > 0) {
+          for (const bundled of bundleItems) {
+            syncProductEntry(bundled, delivered, order.id);
           }
-        } else if (slug.includes("workbook") || slug.includes("field-guide") || name.includes("field guide")) {
-          if (!have.has("wb")) {
-            toUpsert.push({
-              offeringKey: "wb",
-              status: delivered ? "active" : "awaiting_delivery",
-              sourceOrderId: order.id,
-            });
-          }
-        } else if (slug.includes("bubble") || name.includes("my bubble")) {
-          if (!have.has("bubble")) toUpsert.push({ offeringKey: "bubble", status: "active", sourceOrderId: order.id });
+        } else {
+          syncProductEntry(item.product, delivered, order.id);
         }
       }
     }
