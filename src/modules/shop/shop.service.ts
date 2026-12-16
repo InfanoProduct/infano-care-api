@@ -180,24 +180,32 @@ export class ShopService {
   static getBook = ShopService.getProduct;
 
   static async validateCoupon(code: string, amount: number) {
-    const coupon = await prisma.discountCoupon.findUnique({
-      where: { code, isActive: true },
+    const normalizedCode = String(code || "").trim().toUpperCase();
+    if (!normalizedCode) throw new Error("Please enter a coupon code");
+
+    const orderAmount = typeof amount === "number" && Number.isFinite(amount) ? Math.max(0, amount) : 0;
+
+    const coupon = await prisma.discountCoupon.findFirst({
+      where: {
+        code: { equals: normalizedCode, mode: "insensitive" },
+        isActive: true,
+      },
     });
 
     if (!coupon) throw new Error("Invalid or inactive coupon");
     if (coupon.expiryDate && coupon.expiryDate < new Date()) throw new Error("Coupon has expired");
     if (coupon.usedCount >= coupon.usageLimit) throw new Error("Coupon usage limit reached");
-    if (amount < coupon.minOrderAmount) throw new Error(`Minimum order amount for this coupon is ₹${coupon.minOrderAmount}`);
+    if (orderAmount < coupon.minOrderAmount) throw new Error(`Minimum order amount for this coupon is ₹${coupon.minOrderAmount}`);
 
     let discount = 0;
     if (coupon.type === CouponType.PERCENTAGE) {
-      discount = (amount * coupon.value) / 100;
+      discount = (orderAmount * coupon.value) / 100;
       if (coupon.maxDiscount) discount = Math.min(discount, coupon.maxDiscount);
     } else {
-      discount = coupon.value;
+      discount = Math.min(coupon.value, orderAmount);
     }
 
-    return { coupon, discountAmount: Math.round(discount) };
+    return { coupon, discountAmount: Math.max(0, Math.round(discount)) };
   }
 
   static async createOrder(data: {
