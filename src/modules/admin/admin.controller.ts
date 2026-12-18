@@ -43,11 +43,10 @@ export class AdminController {
     try {
       const page = parseInt(req.query.page as string) || 1;
       const limit = parseInt(req.query.limit as string) || 20;
-      const peerOnboarding = req.query.peerOnboarding === 'true' ? true : undefined;
       const role = req.query.role as string || undefined;
       const accountStatus = req.query.accountStatus as string || undefined;
 
-      const result = await AdminService.getUsers(page, limit, peerOnboarding, role, accountStatus);
+      const result = await AdminService.getUsers(page, limit, role, accountStatus);
       res.status(200).json(result);
     } catch (error) {
       next(error);
@@ -122,42 +121,6 @@ export class AdminController {
     }
   }
 
-  static async approvePeer(req: Request, res: Response, next: NextFunction) {
-    try {
-      const result = await AdminService.approvePeerApplication(req.params.id as string);
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async approveCertification(req: Request, res: Response, next: NextFunction) {
-    try {
-      const result = await AdminService.approveCertification(req.params.id as string);
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async unapproveAssessment(req: Request, res: Response, next: NextFunction) {
-    try {
-      const result = await AdminService.unapproveAssessment(req.params.id as string);
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async revokePeer(req: Request, res: Response, next: NextFunction) {
-    try {
-      const result = await AdminService.revokePeerStatus(req.params.id as string);
-      res.status(200).json(result);
-    } catch (error) {
-      next(error);
-    }
-  }
-
   static async upload(req: Request, res: Response, next: NextFunction) {
     try {
       if (!req.file) {
@@ -203,6 +166,7 @@ export class AdminController {
         paymentStatus: req.query.paymentStatus as string,
         country: req.query.country as string,
         fulfillmentType: req.query.fulfillmentType as string,
+        productType: req.query.productType as string,
         isActive,
       };
       const result = await AdminService.getOrders(page, limit, filters);
@@ -339,43 +303,6 @@ export class AdminController {
   static async deleteBook(req: Request, res: Response, next: NextFunction) {
     try {
       await AdminService.deleteBook(req.params.id as string);
-      res.status(204).send();
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  // Circle Management
-  static async getCircles(_req: Request, res: Response, next: NextFunction) {
-    try {
-      const circles = await AdminService.getCircles();
-      res.status(200).json(circles);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async createCircle(req: Request, res: Response, next: NextFunction) {
-    try {
-      const circle = await AdminService.createCircle(req.body);
-      res.status(201).json(circle);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async updateCircle(req: Request, res: Response, next: NextFunction) {
-    try {
-      const circle = await AdminService.updateCircle(req.params.id as string, req.body);
-      res.status(200).json(circle);
-    } catch (error) {
-      next(error);
-    }
-  }
-
-  static async deleteCircle(req: Request, res: Response, next: NextFunction) {
-    try {
-      await AdminService.deleteCircle(req.params.id as string);
       res.status(204).send();
     } catch (error) {
       next(error);

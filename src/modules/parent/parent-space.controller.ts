@@ -30,7 +30,6 @@ const settingsSchema = z.object({
   marketingOptIn: z.boolean().optional(),
   improveCourseOptIn: z.boolean().optional(),
   pinAskMode: z.enum(["always", "every_24h"]).optional(),
-  communityWaitlist: z.boolean().optional(),
 });
 
 const pinChangeSchema = z.object({

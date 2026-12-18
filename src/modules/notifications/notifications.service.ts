@@ -278,7 +278,7 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
           order_id: event.data.orderId,
           parent_name: event.data.parentName || "Customer",
           book_title: event.data.bookTitle,
-          shipping_address: event.data.shippingAddress.full_address,
+          shipping_address: event.data.shippingAddress?.full_address || "",
           total: event.data.total,
           payment_method: event.data.paymentMethod,
           is_cod: isCod,

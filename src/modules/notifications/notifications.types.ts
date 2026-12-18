@@ -61,7 +61,7 @@ export type NotificationEvent =
         parentName: string;
         orderId: string;
         orderDate: string;
-        shippingAddress: { name: string; full_address: string };
+        shippingAddress?: { name: string; full_address: string };
         paymentMethod: string;
         orderItems: {
           title: string;

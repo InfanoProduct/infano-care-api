@@ -6,6 +6,7 @@ import { logger } from "../../config/logger.js";
 import { PaymentMethod, PaymentStatus, OrderStatus, CouponType, ProductFormat, ProductType } from "@prisma/client";
 import { normalizePhone } from "../../common/utils/phone.js";
 import { NotificationDispatcher } from "../notifications/notifications.service.js";
+import { formatOrderCode } from "../support/support.service.js";
 import { v4 as uuidv4 } from "uuid";
 import {
   CheckoutPaymentIntent,
@@ -517,10 +518,12 @@ export class ShopService {
       }
 
       // 5. Create Order record
+      const orderNumber = formatOrderCode(orderId);
       const invoiceId = `INV-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${orderId.replace(/-/g, "").slice(-6).toUpperCase()}`;
       const order = await tx.order.create({
         data: {
           id: orderId,
+          orderNumber,
           invoiceId,
           userId: resolvedUserId,
           guestEmail: data.guestEmail || (isInternational ? "pending_paypal@infano.care" : undefined),
@@ -1579,7 +1582,7 @@ export class ShopService {
     return prisma.order.findFirst({
       where: { id: orderId, userId, OR: [{ paymentStatus: "COMPLETED" }, { paymentMethod: "COD" }] },
       select: {
-        id: true, invoiceId: true, totalAmount: true, subtotal: true, deliveryCharge: true,
+        id: true, orderNumber: true, invoiceId: true, totalAmount: true, subtotal: true, deliveryCharge: true,
         currency: true, paymentMethod: true, hasPhysicalItems: true, createdAt: true,
         discountAmount: true, coupon: { select: { code: true } },
         items: { select: { productId: true, price: true, quantity: true, product: {
@@ -1707,10 +1710,15 @@ export class ShopService {
   private static async _sendPlacedEmail(order: any) {
     try {
       const orderDate = new Date(order.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
-      const address = {
-        name: order.guestName || "Customer",
-        full_address: `${order.shippingAddress}, ${order.city}, ${order.state} - ${order.pincode}`
-      };
+      const hasPhysicalItems = order.hasPhysicalItems !== false;
+      const address = hasPhysicalItems
+        ? {
+            name: order.guestName || "Customer",
+            full_address: [order.shippingAddress, order.city, order.state]
+              .filter(Boolean)
+              .join(", ") + (order.pincode ? ` - ${order.pincode}` : ""),
+          }
+        : undefined;
 
       const sym = this.getCurrencySymbol(order.currency, order.country);
 
@@ -1752,7 +1760,6 @@ export class ShopService {
 
       const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Infano Care Product").join(", ");
       const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
-      const hasPhysicalItems = order.hasPhysicalItems !== false;
       const hasDigitalItems = (order.items || []).some((i: any) => {
         const fmt = i.product?.format;
         const typ = i.product?.type;
@@ -1771,7 +1778,7 @@ export class ShopService {
         },
         data: {
           parentName: order.guestName || "Parent",
-          orderId: order.id.slice(0, 8).toUpperCase(),
+          orderId: order.orderNumber || formatOrderCode(order.id) || order.id,
           orderDate,
           shippingAddress: address,
           paymentMethod: paymentMethodDisplay,
@@ -1820,7 +1827,8 @@ export class ShopService {
       const deliveryDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
       const awb = order.awbNumber?.trim();
-      const displayTrackingId = awb || order.id.slice(0, 8).toUpperCase();
+      const formattedOrderId = order.orderNumber || formatOrderCode(order.id) || order.id;
+      const displayTrackingId = awb || formattedOrderId;
       const trackingUrl = awb
         ? `https://www.delhivery.com/track-v2/package/${awb}`
         : "https://infano.care/login";
@@ -1839,7 +1847,7 @@ export class ShopService {
         },
         data: {
           parentName: order.guestName || "Parent",
-          orderId: order.id.slice(0, 8).toUpperCase(),
+          orderId: formattedOrderId,
           courierName,
           trackingId: displayTrackingId,
           deliveryDate,
@@ -1867,7 +1875,7 @@ export class ShopService {
         },
         data: {
           parentName: order.guestName || "Parent",
-          orderId: order.id.slice(0, 8).toUpperCase(),
+          orderId: order.orderNumber || formatOrderCode(order.id) || order.id,
         },
       });
     } catch (err: any) {
@@ -1906,7 +1914,7 @@ export class ShopService {
         },
         data: {
           parentName: order.guestName || "Parent",
-          orderId: order.id.slice(0, 8).toUpperCase(),
+          orderId: order.orderNumber || formatOrderCode(order.id) || order.id,
           deliveryDate,
           orderItems: items,
           viewOrderUrl: "https://infano.care/store/track",

@@ -7,9 +7,7 @@ import { initParentJobs } from "./jobs/parent.cron.js";
 import { initShopJobs } from "./jobs/shop.cron.js";
 import { Server } from "socket.io";
 import { setupExpertSocket } from "./modules/expert/socket.service.js";
-import { setupPeerLineSocket } from "./modules/peerline/peerline.socket.js";
 import { setupEventsSocket } from "./modules/events/events.socket.js";
-import { setupFriendsSocket } from "./modules/friends/friends.socket.js";
 
 const MAX_DB_RETRIES = 10;
 const BASE_RETRY_DELAY_MS = 2000; // 2 seconds, doubles each attempt, capped at 30s
@@ -60,10 +58,8 @@ async function bootstrap() {
     });
 
     setupExpertSocket(io);
-    setupPeerLineSocket(io);
     setupEventsSocket(io);
-    setupFriendsSocket(io);
-    logger.info("Socket.io initialized and attached to Expert Chat, PeerLine, Events, and Friends.");
+    logger.info("Socket.io initialized and attached to Expert Chat and Events.");
 
     const shutdown = async () => {
       logger.info("Gracefully shutting down...");

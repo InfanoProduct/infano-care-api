@@ -47,21 +47,7 @@ export class ParentService {
       });
       const trackingScore = Math.min(Math.round((cycleLogsCount / 15) * 25), 25);
 
-      // 4. Community/Connect score (up to 15 points)
-      const [joinedCircles, posts, replies] = await Promise.all([
-        prisma.communityCircle.count({
-          where: { members: { some: { id: teenId } } }
-        }),
-        prisma.communityPost.count({
-          where: { authorId: teenId }
-        }),
-        prisma.communityReply.count({
-          where: { authorId: teenId }
-        })
-      ]);
-      const communityScore = Math.min((joinedCircles + posts + replies) * 5, 15);
-
-      const totalScore = progressScore + sessionScore + trackingScore + communityScore;
+      const totalScore = progressScore + sessionScore + trackingScore;
       // Default minimum wellness score of 50 to make it look positive
       return Math.max(50, Math.min(totalScore, 100));
     } catch (err) {
@@ -1508,7 +1494,7 @@ export class ParentService {
   /**
    * Notifies linked parents when a teen daughter triggers a crisis/distress event (in chat or journal)
    */
-  static async notifyParentOfCrisis(teenId: string, source: "chat" | "journal" | "peerline", details?: { category?: string }) {
+  static async notifyParentOfCrisis(teenId: string, source: "chat" | "journal", details?: { category?: string }) {
     try {
       const links = await prisma.parentLink.findMany({
         where: { teenId, status: "LINKED" },

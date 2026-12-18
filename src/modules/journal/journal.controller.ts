@@ -143,19 +143,6 @@ export class JournalController {
     }
   }
 
-  // POST /api/journal/entries/:id/share
-  static async shareToCommunity(req: any, res: Response) {
-    try {
-      const userId = req.user?.id || req.userId;
-      const { id } = req.params;
-      const { circleId, caption, isAnonymous } = req.body;
-      const result = await JournalService.shareToCommunity(userId, id, { circleId, caption, isAnonymous });
-      res.json({ success: true, data: result });
-    } catch (e: any) {
-      res.status(e.statusCode || 500).json({ success: false, message: e.message });
-    }
-  }
-
   // POST /api/journal/seed-prompts (internal/admin use)
   static async seedPrompts(_req: any, res: Response) {
     try {
