@@ -80,6 +80,8 @@ export type NotificationEvent =
         trackOrderUrl: string;
         viewOrderUrl?: string;
         bookTitle: string;
+        hasPhysicalItems?: boolean;
+        hasDigitalItems?: boolean;
       };
     }
   | {
