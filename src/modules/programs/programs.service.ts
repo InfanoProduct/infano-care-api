@@ -991,8 +991,8 @@ export class ProgramsService {
       }
     });
 
-    // Send confirmation email upon verified payment
-    if (updatedDemo.email) {
+    // Send confirmation Email & WhatsApp upon verified payment
+    if (updatedDemo.email || updatedDemo.phone) {
       try {
         let programsList: any[] = [];
         if (Array.isArray(updatedDemo.suggestedPrograms) && updatedDemo.suggestedPrograms.length > 0) {
@@ -1006,31 +1006,40 @@ export class ProgramsService {
           });
         }
 
-        const { sendDemoSessionBookedEmail } = await import("../../common/services/email.service.js");
-        await sendDemoSessionBookedEmail(updatedDemo.email, {
-          parent_name: updatedDemo.parentName,
-          phone: updatedDemo.phone,
-          email: updatedDemo.email,
-          slot_date: updatedDemo.slotDate || "",
-          slot_time: updatedDemo.slotTime || "",
-          comment: updatedDemo.comment || updatedDemo.confidence || "",
-          amount: updatedDemo.amount || 9,
-          payment_id: updatedDemo.razorpayPaymentId || undefined,
-          programs: await Promise.all(programsList.map(async p => {
-            let imgUrl = p.thumbnailUrl || "";
-            if (imgUrl && !imgUrl.startsWith("http")) {
-              const baseUrl = process.env.APP_URL || process.env.IMAGE_BASE_URL || "https://api.infano.care";
-              imgUrl = `${baseUrl.replace(/\/$/, '')}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`;
-            }
-            return {
-              title: p.title,
-              duration: p.duration,
-              thumbnailUrl: imgUrl || "https://api.infano.care/uploads/assets/Page-1.png"
-            };
-          }))
+        const { NotificationDispatcher } = await import("../notifications/notifications.service.js");
+        await NotificationDispatcher.dispatch({
+          type: "DEMO_BOOKED",
+          idempotencyKey: `demo-booked:${updatedDemo.id}`,
+          recipient: {
+            name: updatedDemo.parentName,
+            email: updatedDemo.email,
+            phone: updatedDemo.phone,
+          },
+          data: {
+            parentName: updatedDemo.parentName,
+            phone: updatedDemo.phone,
+            email: updatedDemo.email || undefined,
+            slotDate: updatedDemo.slotDate || "",
+            slotTime: updatedDemo.slotTime || "",
+            comment: updatedDemo.comment || updatedDemo.confidence || "",
+            amount: updatedDemo.amount || 9,
+            paymentId: updatedDemo.razorpayPaymentId || undefined,
+            programs: programsList.map(p => {
+              let imgUrl = p.thumbnailUrl || "";
+              if (imgUrl && !imgUrl.startsWith("http")) {
+                const baseUrl = process.env.APP_URL || process.env.IMAGE_BASE_URL || "https://api.infano.care";
+                imgUrl = `${baseUrl.replace(/\/$/, '')}${imgUrl.startsWith('/') ? '' : '/'}${imgUrl}`;
+              }
+              return {
+                title: p.title,
+                duration: p.duration,
+                thumbnailUrl: imgUrl || "https://api.infano.care/uploads/assets/Page-1.png"
+              };
+            })
+          }
         });
       } catch (emailErr) {
-        console.error("Failed to send demo booking email confirmation:", emailErr);
+        console.error("Failed to dispatch demo booking notifications:", emailErr);
       }
     }
 

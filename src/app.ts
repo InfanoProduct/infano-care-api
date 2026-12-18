@@ -34,6 +34,7 @@ import courseRoutes from "./modules/course/course.routes.js";
 import ebooksRoutes from "./modules/ebooks/ebooks.routes.js";
 import supportRoutes from "./modules/support/support.routes.js";
 import rewardsRoutes from "./modules/rewards/rewards.routes.js";
+import notificationsRoutes from "./modules/notifications/notifications.routes.js";
 import swaggerUi from "swagger-ui-express";
 import { getSwaggerSpec } from "./config/swagger.js";
 
@@ -64,6 +65,15 @@ app.use(
   (req: any, _res: any, next: any) => {
     req.rawBody = req.body as Buffer; // Buffer from express.raw()
     req.body = {};                    // reset so downstream code sees empty object
+    next();
+  }
+);
+app.use(
+  "/api/notifications/webhooks/konnectly",
+  express.raw({ type: "application/json" }),
+  (req: any, _res: any, next: any) => {
+    req.rawBody = req.body as Buffer;
+    req.body = {};
     next();
   }
 );
@@ -114,6 +124,7 @@ app.use("/api/course", courseRoutes);
 app.use("/api/ebooks", ebooksRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/rewards", rewardsRoutes);
+app.use("/api/notifications", notificationsRoutes);
 app.use("/uploads", express.static(path.resolve(process.env.UPLOAD_PATH || "uploads")));
 
 

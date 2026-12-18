@@ -1,6 +1,7 @@
 import { prisma } from '../../db/client.js';
 import { logger } from '../../config/logger.js';
 import { FirebaseService } from '../../common/services/firebase.service.js';
+import { NotificationDispatcher } from '../notifications/notifications.service.js';
 
 export const CRISIS_PATTERNS = [
   /\b(suicide|suicidal)\b/i,
@@ -139,6 +140,33 @@ export class CrisisAlertService {
             notifiedCount++;
           } catch (fcmErr) {
             logger.error({ err: fcmErr, parentId: link.parentId }, 'Failed to send FCM crisis push notification to parent');
+          }
+        }
+
+        // 4. Send Email & WhatsApp Alert to Parent (no sensitive content)
+        const parentEmail = link.parent.email || link.parent.parentEmail;
+        const parentPhone = link.parent.phone;
+        if (parentEmail || parentPhone) {
+          try {
+            const summary = await NotificationDispatcher.dispatch({
+              type: 'CRISIS_ALERT',
+              category: 'SAFETY',
+              recipient: {
+                userId: link.parentId,
+                name: link.parent.profile?.displayName || 'Parent',
+                email: parentEmail,
+                phone: parentPhone,
+              },
+              data: {
+                teenName,
+                sourceLabel,
+              },
+            });
+            if (!parentFcm && summary.results.some((r) => r.result.success)) {
+              notifiedCount++;
+            }
+          } catch (notifErr) {
+            logger.error({ err: notifErr, parentId: link.parentId }, 'Failed to send Email/WhatsApp crisis alert to parent');
           }
         }
       }
