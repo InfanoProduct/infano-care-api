@@ -1,12 +1,12 @@
 <div class="content">
 
   <div style="text-align: center; margin-bottom: 30px;">
-    <img src="https://api-dev.infano.care/uploads/assets/Success.gif" alt="Order Placed Successfully" style="width: 120px; height: auto; margin-bottom: 20px; display: inline-block;" />
+    <img src="{{IMAGE_BASE_URL}}/assets/Success.gif" alt="Order Placed Successfully" style="width: 120px; height: auto; margin-bottom: 20px; display: inline-block;" />
     <h1
       style="font-family: 'Poppins', sans-serif; font-size: 26px; color: #1F2937; margin: 0 0 10px 0; font-weight: 700; letter-spacing: -0.5px;">
       Your Order is Confirmed! 🎉</h1>
-    <p style="font-size: 15px; color: #4B5563; margin: 0; line-height: 1.5;">Thank you for choosing Infano Care. Your
-      Gigi-Book is on its way to making a difference!</p>
+    <p style="font-size: 15px; color: #4B5563; margin: 0; line-height: 1.5;">Thank you for choosing Infano Care.
+      {{#if has_physical_items}}Your order is confirmed and being prepared for dispatch.{{else}}Your digital access is ready right away!{{/if}}</p>
   </div>
 
   <p
@@ -93,6 +93,17 @@
     </table>
   </div>
 
+  {{#if has_digital_items}}
+  <div style="background-color: #F6F0FC; border: 1px solid #E9D5FF; border-radius: 12px; padding: 18px 22px; margin-bottom: 30px;">
+    <h3 style="margin: 0 0 6px 0; font-family: 'Poppins', sans-serif; font-size: 15px; font-weight: 600; color: #7B1FA2;">
+      ✨ Instant Digital Access Ready</h3>
+    <p style="margin: 0; font-size: 14px; color: #4B5563; line-height: 1.5;">
+      Your digital course / eBook is unlocked on your Infano Care account. Log in with your checkout phone or email to start right away.
+    </p>
+  </div>
+  {{/if}}
+
+  {{#if has_physical_items}}
   <!-- Stepper Tracker -->
   <div style="margin-bottom: 35px;">
     <h3
@@ -140,6 +151,7 @@
       </tr>
     </table>
   </div>
+  {{/if}}
 
   <div style="margin: 30px 0 40px; text-align: center;">
     <a href="{{#if view_order_url}}{{view_order_url}}{{else}}https://infano.care/login{{/if}}" class="button">View Order Details</a>
@@ -149,6 +161,7 @@
   <div style="border-top: 1px solid #E5E7EB; padding-top: 30px;">
     <table style="width: 100%;">
       <tr>
+        {{#if has_physical_items}}
         <td class="mobile-block mobile-pr-0"
           style="width: 50%; vertical-align: top; padding-right: 15px; padding-bottom: 20px;">
           <div
@@ -163,6 +176,9 @@
           </div>
         </td>
         <td class="mobile-block mobile-pl-0" style="width: 50%; vertical-align: top; padding-left: 15px;">
+        {{else}}
+        <td class="mobile-block" style="width: 100%; vertical-align: top;">
+        {{/if}}
           <div
             style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 8px; padding: 16px; min-height: 100px;">
             <h4
