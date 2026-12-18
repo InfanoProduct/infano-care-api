@@ -1750,8 +1750,14 @@ export class ShopService {
         ? (order.paypalOrderId || order.paypalCaptureId ? "PayPal (Online)" : "Online Payment")
         : (order.paymentMethod || "Online Payment");
 
-      const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Gigi Book").join(", ");
+      const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Infano Care Product").join(", ");
       const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
+      const hasPhysicalItems = order.hasPhysicalItems !== false;
+      const hasDigitalItems = (order.items || []).some((i: any) => {
+        const fmt = i.product?.format;
+        const typ = i.product?.type;
+        return fmt === "DIGITAL" || fmt === "HYBRID" || typ === "COURSE" || typ === "EBOOK";
+      });
 
       await NotificationDispatcher.dispatch({
         type: "ORDER_PLACED",
@@ -1780,6 +1786,8 @@ export class ShopService {
           trackOrderUrl: "https://infano.care/store/track",
           viewOrderUrl,
           bookTitle,
+          hasPhysicalItems,
+          hasDigitalItems,
         },
       });
     } catch (err: any) {
