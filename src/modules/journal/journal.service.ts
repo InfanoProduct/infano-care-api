@@ -224,15 +224,6 @@ export class JournalService {
     // Update streak
     await this._updateStreak(userId, streak, dto.mode);
 
-    // Trigger quest evaluation
-    try {
-      const { QuestService } = await import("../quest/quest.service.js");
-      await QuestService.evaluateCompletion(userId, { type: "journal_entry_created" });
-      await QuestService.evaluateCompletion(userId, { type: "reflection_added" });
-    } catch (e) {
-      console.error("[JOURNAL] Quest evaluation failed:", e);
-    }
-
     // Real-time parent notification on suicide / self-harm distress in journal
     CrisisAlertService.checkAndNotifyCrisis(userId, { content: dto.content, title: dto.title }, "JOURNAL").catch(() => {});
 
@@ -516,70 +507,6 @@ export class JournalService {
       const yearDiff = today.getFullYear() - d.getFullYear();
       return yearDiff >= 1 && d.getMonth() === month && d.getDate() === day;
     });
-  }
-
-  // ─── Share to Community ────────────────────────────────────────────────────────
-
-  static async shareToCommunity(userId: string, entryId: string, options: {
-    circleId?: string;
-    caption?: string;
-    isAnonymous?: boolean;
-  }) {
-    const entry = await prisma.journalEntry.findFirst({
-      where: { id: entryId, userId, isDeleted: false },
-    });
-    if (!entry) throw new AppError("Journal entry not found", 404);
-
-    // Update entry visibility
-    await prisma.journalEntry.update({
-      where: { id: entryId },
-      data: { visibility: "shared_to_connect" },
-    });
-
-    // Find default circle if none specified
-    let targetCircleId = options.circleId;
-    if (!targetCircleId) {
-      const circle = await prisma.communityCircle.findFirst({
-        where: { isActive: true },
-        select: { id: true },
-      });
-      targetCircleId = circle?.id;
-    }
-
-    if (!targetCircleId) throw new AppError("No active community circle found to share to", 400);
-
-    const postContent = options.caption?.trim() || `Shared a ${entry.mode.replace('_', ' ')} journal entry 📖✨`;
-
-    // Create CommunityPost
-    const post = await prisma.communityPost.create({
-      data: {
-        circleId: targetCircleId,
-        authorId: userId,
-        content: postContent,
-        status: "APPROVED",
-        publishedAt: new Date(),
-        journalEntryId: entry.id,
-        journalData: {
-          id: entry.id,
-          mode: entry.mode,
-          moodColor: entry.moodColor,
-          moodTag: entry.moodTag,
-          content: entry.content,
-          title: entry.title,
-          createdAt: entry.createdAt,
-        },
-      },
-    });
-
-    // Trigger quest evaluation
-    try {
-      const { QuestService } = await import("../quest/quest.service.js");
-      await QuestService.evaluateCompletion(userId, { type: "journal_entry_created" });
-    } catch (e) {
-      console.error("[JOURNAL] Quest evaluation failed on share:", e);
-    }
-
-    return { success: true, postId: post.id, circleId: targetCircleId };
   }
 
   // ─── Seed ─────────────────────────────────────────────────────────────────────

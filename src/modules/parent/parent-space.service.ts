@@ -280,7 +280,6 @@ export class ParentSpaceService {
         notifyOrderUpdates: true,
         marketingOptIn: true,
         improveCourseOptIn: true,
-        communityWaitlist: true,
         profile: { select: { displayName: true } },
         learners: {
           orderBy: { createdAt: "asc" },
@@ -310,7 +309,6 @@ export class ParentSpaceService {
       marketingOptIn?: boolean;
       improveCourseOptIn?: boolean;
       pinAskMode?: "always" | "every_24h";
-      communityWaitlist?: boolean;
     }
   ) {
     const userUpdates: any = {};
@@ -321,7 +319,6 @@ export class ParentSpaceService {
     if (data.marketingOptIn !== undefined) userUpdates.marketingOptIn = data.marketingOptIn;
     if (data.improveCourseOptIn !== undefined) userUpdates.improveCourseOptIn = data.improveCourseOptIn;
     if (data.pinAskMode !== undefined) userUpdates.pinAskMode = data.pinAskMode;
-    if (data.communityWaitlist !== undefined) userUpdates.communityWaitlist = data.communityWaitlist;
 
     if (Object.keys(userUpdates).length > 0) {
       await prisma.user.update({ where: { id: userId }, data: userUpdates });

@@ -25,29 +25,19 @@ export class MindfulService {
     const activity = await prisma.mindfulActivity.findUnique({ where: { id: activityId } });
     if (!activity) return null;
 
-    // 2. Trigger Quest Evaluation (Mindfulness quest)
-    // We import QuestService dynamically to avoid circular dependencies
-    const { QuestService } = await import("../quest/quest.service.js");
-    const pointsAwarded = await QuestService.evaluateCompletion(userId, { type: "mindfulness_completed" });
-
-    // 3. Award points if no quest was active (default points)
-    let totalPoints = 0;
-    if (pointsAwarded > 0) {
-      totalPoints = pointsAwarded;
-    } else {
-      const { GamificationService } = await import("../quest/gamification.service.js");
-      const xp = activity.points || 30;
-      const coins = Math.max(5, Math.round(xp / 5));
-      await GamificationService.awardPoints(
-        userId,
-        xp,
-        coins,
-        "mindfulness",
-        activityId,
-        `Completed Mindful Minute: ${activity.title}`
-      );
-      totalPoints = xp;
-    }
+    // Award mindfulness points
+    const { GamificationService } = await import("../rewards/gamification.service.js");
+    const xp = activity.points || 30;
+    const coins = Math.max(5, Math.round(xp / 5));
+    await GamificationService.awardPoints(
+      userId,
+      xp,
+      coins,
+      "mindfulness",
+      activityId,
+      `Completed Mindful Minute: ${activity.title}`
+    );
+    let totalPoints = xp;
 
     return { success: true, pointsEarned: totalPoints };
   }

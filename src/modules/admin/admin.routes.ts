@@ -23,10 +23,6 @@ router.get("/users/:id/overview", AdminController.getUserOverview);
 router.patch("/users/:id/status", AdminController.updateUserStatus);
 router.delete("/users/:id", AdminController.deleteUser);
 router.post("/users/:id/reset-data", AdminController.resetUserData);
-router.patch("/users/:id/approve-peer", AdminController.approvePeer);
-router.patch("/users/:id/approve-certification", AdminController.approveCertification);
-router.patch("/users/:id/unapprove-assessment", AdminController.unapproveAssessment);
-router.patch("/users/:id/revoke-peer", AdminController.revokePeer);
 router.get("/mentors", AdminController.getMentors);
 
 // File Upload
@@ -61,12 +57,6 @@ router.get("/books/:id", AdminController.getBook);
 router.post("/books", AdminController.createBook);
 router.patch("/books/:id", AdminController.updateBook);
 router.delete("/books/:id", AdminController.deleteBook);
-
-// Circle Management
-router.get("/circles", AdminController.getCircles);
-router.post("/circles", AdminController.createCircle);
-router.patch("/circles/:id", AdminController.updateCircle);
-router.delete("/circles/:id", AdminController.deleteCircle);
 
 // Enquiry Management
 router.get("/enquiries", AdminController.getEnquiries);

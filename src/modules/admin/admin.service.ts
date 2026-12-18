@@ -433,7 +433,7 @@ export class AdminService {
     });
   }
 
-  static async createUser(data: { username: string; password: string; phone: string; role: string; peerOnboarding?: boolean }) {
+  static async createUser(data: { username: string; password: string; phone: string; role: string }) {
     const hashed = await bcrypt.hash(data.password, 10);
     const user = await prisma.user.create({
       data: {
@@ -441,7 +441,6 @@ export class AdminService {
         password: hashed,
         phone: normalizePhone(data.phone),
         role: data.role as UserRole,
-        peerOnboarding: data.peerOnboarding ?? false,
       },
     });
     return user;
@@ -450,27 +449,15 @@ export class AdminService {
   static async getUsers(
     page: number = 1,
     limit: number = 20,
-    peerOnboarding?: boolean,
     role?: string,
     accountStatus?: string
   ) {
     const skip = (page - 1) * limit;
 
     const whereClause: any = {
-      role: { in: ["TEEN", "PARENT", "PEER"] },
+      role: { in: ["TEEN", "PARENT", "GUARDIAN"] },
       accountStatus: { not: "DELETED" }
     };
-    if (peerOnboarding !== undefined) {
-      if (peerOnboarding) {
-        whereClause.OR = [
-          { peerOnboarding: true },
-          { peerApplication: { isNot: null } },
-          { role: "PEER" }
-        ];
-      } else {
-        whereClause.peerOnboarding = false;
-      }
-    }
     if (role) {
       whereClause.role = role;
     }
@@ -478,14 +465,13 @@ export class AdminService {
       whereClause.accountStatus = accountStatus;
     }
 
-    const [users, total, activeCount, inactiveCount, peerCount, pendingCount] = await Promise.all([
+    const [users, total, activeCount, inactiveCount, pendingCount] = await Promise.all([
       prisma.user.findMany({
         where: whereClause,
         skip,
         take: limit,
         include: {
           profile: true,
-          peerApplication: true,
           learners: {
             select: {
               id: true,
@@ -497,10 +483,9 @@ export class AdminService {
         orderBy: { createdAt: "desc" }
       }),
       prisma.user.count({ where: whereClause }),
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "PEER"] }, accountStatus: "ACTIVE" } }),
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "PEER"] }, accountStatus: "SUSPENDED" } }),
-      prisma.user.count({ where: { role: "PEER", accountStatus: { not: "DELETED" } } }),
-      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "PEER"] }, accountStatus: "PENDING_SETUP" } })
+      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, accountStatus: "ACTIVE" } }),
+      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, accountStatus: "SUSPENDED" } }),
+      prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, accountStatus: "PENDING_SETUP" } })
     ]);
 
     return {
@@ -514,7 +499,6 @@ export class AdminService {
       counts: {
         active: activeCount,
         inactive: inactiveCount,
-        peer: peerCount,
         pending: pendingCount
       }
     };
@@ -523,7 +507,7 @@ export class AdminService {
   static async getUserById(userId: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      include: { profile: true, peerApplication: true }
+      include: { profile: true }
     });
     if (!user) throw new Error('User not found');
     return user;
@@ -534,7 +518,6 @@ export class AdminService {
       where: { id: userId },
       include: {
         profile: true,
-        peerApplication: true,
         programEnrollments: {
           include: {
             program: true
@@ -721,7 +704,6 @@ export class AdminService {
         role: user.role,
         accountStatus: user.accountStatus,
         createdAt: user.createdAt,
-        peerOnboarding: user.peerOnboarding,
         onboardingStep: user.onboardingStep,
         onboardingCompletedAt: user.onboardingCompletedAt,
         birthMonth: user.birthMonth,
@@ -729,7 +711,6 @@ export class AdminService {
         ageAtSignup: user.ageAtSignup
       },
       profile: user.profile,
-      peerApplication: user.peerApplication,
       programEnrollments: programEnrollmentsWithProgress,
       scheduledSessions: user.scheduledSessions,
       expertSessions,
@@ -808,35 +789,18 @@ export class AdminService {
       await safeDelete("expertChatSession", () => prisma.expertChatSession.deleteMany({ where: { id: { in: expertSessionIds } } }));
     }
 
-    // 5. PeerLine sessions & messages
-    const peerSessions = await prisma.peerLineSession.findMany({ where: { OR: [{ menteeId: userId }, { mentorId: userId }] }, select: { id: true } });
-    const peerSessionIds = peerSessions.map(p => p.id);
-    if (peerSessionIds.length > 0) {
-      await safeDelete("peerLineMessage", () => prisma.peerLineMessage.deleteMany({ where: { sessionId: { in: peerSessionIds } } }));
-      await safeDelete("peerLineSession", () => prisma.peerLineSession.deleteMany({ where: { id: { in: peerSessionIds } } }));
-    }
-
     // 6. Community & Gamification
     await safeDelete("cycleLog", () => prisma.cycleLog.deleteMany({ where: { userId } }));
     await safeDelete("cycleRecord", () => prisma.cycleRecord.deleteMany({ where: { userId } }));
     await safeDelete("cycleProfile", () => prisma.cycleProfile.deleteMany({ where: { userId } }));
-    await safeDelete("userDailyQuest", () => prisma.userDailyQuest.deleteMany({ where: { userId } }));
     await safeDelete("userBadgeProgress", () => prisma.userBadgeProgress.deleteMany({ where: { userId } }));
     await safeDelete("userBadge", () => prisma.userBadge.deleteMany({ where: { userId } }));
-    await safeDelete("userWeeklyChallenge", () => prisma.userWeeklyChallenge.deleteMany({ where: { userId } }));
     await safeDelete("userInventory", () => prisma.userInventory.deleteMany({ where: { userId } }));
     await safeDelete("coinLedger", () => prisma.coinLedger.deleteMany({ where: { userId } }));
     await safeDelete("pointsLedger", () => prisma.pointsLedger.deleteMany({ where: { userId } }));
     await safeDelete("userLevel", () => prisma.userLevel.deleteMany({ where: { userId } }));
     await safeDelete("userStreak", () => prisma.userStreak.deleteMany({ where: { userId } }));
     await safeDelete("userMindfulActivity", () => prisma.userMindfulActivity.deleteMany({ where: { userId } }));
-    await safeDelete("communityActivityLog", () => prisma.communityActivityLog.deleteMany({ where: { userId } }));
-    await safeDelete("communityBookmark", () => prisma.communityBookmark.deleteMany({ where: { userId } }));
-    await safeDelete("postReaction", () => prisma.postReaction.deleteMany({ where: { userId } }));
-    await safeDelete("communityReply", () => prisma.communityReply.deleteMany({ where: { authorId: userId } }));
-    await safeDelete("communityPost", () => prisma.communityPost.deleteMany({ where: { authorId: userId } }));
-    await safeDelete("moderationAppeal", () => prisma.moderationAppeal.deleteMany({ where: { authorId: userId } }));
-    await safeDelete("moderationLog", () => prisma.moderationLog.deleteMany({ where: { moderatorId: userId } }));
 
     // 7. Enrollments, Schedules & Subscriptions
     await safeDelete("subscription", () => prisma.subscription.deleteMany({ where: { userId } }));
@@ -849,8 +813,6 @@ export class AdminService {
 
     // 8. Profiles, links & user settings
     await safeDelete("profile", () => prisma.profile.deleteMany({ where: { userId } }));
-    await safeDelete("peerApplication", () => prisma.peerApplication.deleteMany({ where: { userId } }));
-    await safeDelete("friendProfile", () => prisma.friendProfile.deleteMany({ where: { userId } }));
     await safeDelete("journalEntry", () => prisma.journalEntry.deleteMany({ where: { userId } }));
     await safeDelete("journalStreak", () => prisma.journalStreak.deleteMany({ where: { userId } }));
     await safeDelete("notificationHistory", () => prisma.notificationHistory.deleteMany({ where: { userId } }));
@@ -1009,171 +971,6 @@ export class AdminService {
     return { suggestedPhone: "9876543299", fullPhone: "+919876543299" };
   }
 
-  static async approvePeerApplication(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { peerApplication: true, profile: true }
-    });
-
-    if (!user) throw new Error('User not found');
-    if (!user.peerApplication) throw new Error('No peer application found for this user');
-
-    // Update the application status
-    await prisma.peerApplication.update({
-      where: { userId },
-      data: {
-        status: 'approved',
-        certificationStatus: 'certified',
-        certifiedAt: new Date()
-      }
-    });
-
-    // Update user role to PEER
-    await prisma.user.update({
-      where: { id: userId },
-      data: { role: 'PEER' }
-    });
-
-    // Update profile status to certified mode
-    if (user.profile) {
-      await prisma.profile.update({
-        where: { userId },
-        data: { mentorStatus: 'certified', isAvailable: true }
-      });
-    }
-
-    return { success: true, message: 'Peer application approved and user certified successfully' };
-  }
-
-  static async approveCertification(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { peerApplication: true, profile: true }
-    });
-
-    if (!user) throw new Error('User not found');
-    if (!user.peerApplication) throw new Error('No peer application found for this user');
-    if (user.peerApplication.certificationStatus !== 'submitted') {
-      throw new Error('Assessment has not been submitted yet');
-    }
-
-    // Update certification status and generate ID
-    const certificateId = `INF-PEER-${new Date().getFullYear()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-
-    await prisma.peerApplication.update({
-      where: { userId },
-      data: {
-        certificationStatus: 'certified',
-        certificateId,
-        certifiedAt: new Date()
-      }
-    });
-
-    // ALWAYS ensure role is upgraded to PEER on certification approval
-    // This handles both new certifications and re-approvals for previously unapproved users
-    await prisma.user.update({
-      where: { id: userId },
-      data: { role: 'PEER' }
-    });
-
-    if (user.profile) {
-      await prisma.profile.update({
-        where: { userId },
-        data: { mentorStatus: 'certified', isAvailable: true }
-      });
-    }
-
-    return {
-      success: true,
-      message: 'Certification approved. User is now a Peer Mentor.',
-      certificateId
-    };
-  }
-
-  static async unapproveAssessment(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { peerApplication: true, profile: true }
-    });
-
-    if (!user) throw new Error('User not found');
-    if (!user.peerApplication) throw new Error('No peer application found');
-
-    // 1. Revert certification to unapproved and RESET attempts/progress
-    await prisma.peerApplication.update({
-      where: { userId },
-      data: {
-        certificationStatus: 'unapproved',
-        assessmentAttempts: 0,
-        lastAttemptAt: null,
-        lockUntil: null,
-        completedEpisodes: [],
-        trainingScore: null,
-        trainingAnswers: Prisma.JsonNull,
-        episodeAnswers: Prisma.JsonNull,
-        scenarioResponses: []
-      }
-    });
-
-    // 2. Downgrade role to PARENT if they were PEER
-    if (user.role === 'PEER') {
-      const targetRole = 'PARENT';
-      await prisma.user.update({
-        where: { id: userId },
-        data: { role: targetRole }
-      });
-    }
-
-    // 3. Update profile mentor status
-    if (user.profile) {
-      await prisma.profile.update({
-        where: { userId },
-        data: { mentorStatus: 'none', isAvailable: false }
-      });
-    }
-
-    return { success: true, message: 'Assessment unapproved. User reverted to training status.' };
-  }
-
-  static async revokePeerStatus(userId: string) {
-    const user = await prisma.user.findUnique({
-      where: { id: userId },
-      include: { peerApplication: true, profile: true }
-    });
-
-    if (!user) throw new Error('User not found');
-
-    // 1. Revert application to pending & certification to pending_training
-    if (user.peerApplication) {
-      await prisma.peerApplication.update({
-        where: { userId },
-        data: {
-          status: 'pending',
-          certificationStatus: 'uncertified'
-        }
-      });
-    }
-
-    // 2. Downgrade role to PARENT
-    if (user.role === 'PEER' || user.role === 'ADMIN' || user.role === 'EXPERT') { // ensure we just drop PEER role
-      const targetRole = 'PARENT';
-      await prisma.user.update({
-        where: { id: userId },
-        data: { role: targetRole }
-      });
-    }
-
-    // 3. Reset profile mentor status
-    if (user.profile) {
-      await prisma.profile.update({
-        where: { userId },
-        data: { mentorStatus: 'none', isAvailable: false }
-      });
-    }
-
-    return { success: true, message: 'Peer status completely revoked (Application pending, Certification pending, Role PARENT).' };
-  }
-
   // Order Management
   static async getOrders(
     page: number = 1,
@@ -1188,6 +985,7 @@ export class AdminService {
       isActive?: boolean;
       country?: string;
       fulfillmentType?: string;
+      productType?: string;
     }
   ) {
     const skip = (page - 1) * limit;
@@ -1207,6 +1005,7 @@ export class AdminService {
       for (const term of searchTerms) {
         orClauses.push(
           { id: { contains: term, mode: 'insensitive' } },
+          { orderNumber: { contains: term, mode: 'insensitive' } },
           { guestName: { contains: term, mode: 'insensitive' } },
           { guestEmail: { contains: term, mode: 'insensitive' } },
           { guestPhone: { contains: term, mode: 'insensitive' } },
@@ -1253,6 +1052,18 @@ export class AdminService {
       } else if (filters.fulfillmentType === 'PHYSICAL') {
         andConditions.push({ hasPhysicalItems: true });
       }
+    }
+
+    if (filters?.productType && filters.productType !== 'ALL') {
+      andConditions.push({
+        items: {
+          some: {
+            product: {
+              type: filters.productType as any,
+            },
+          },
+        },
+      });
     }
 
     if (filters?.status && filters.status !== 'ALL') {
@@ -1845,50 +1656,6 @@ export class AdminService {
   static async deleteBook(id: string) {
     invalidateShopCache();
     return prisma.product.delete({ where: { id } });
-  }
-
-  // Circle Management
-  static async getCircles() {
-    return prisma.communityCircle.findMany({
-      include: {
-        moderators: {
-          include: { profile: true }
-        },
-        _count: {
-          select: { members: true }
-        }
-      },
-      orderBy: { sortOrder: "asc" }
-    });
-  }
-
-  static async createCircle(data: any) {
-    const { moderatorIds, ...rest } = data;
-    return prisma.communityCircle.create({
-      data: {
-        ...rest,
-        moderators: moderatorIds ? {
-          connect: moderatorIds.map((id: string) => ({ id }))
-        } : undefined
-      }
-    });
-  }
-
-  static async updateCircle(id: string, data: any) {
-    const { moderatorIds, ...rest } = data;
-    return prisma.communityCircle.update({
-      where: { id },
-      data: {
-        ...rest,
-        moderators: moderatorIds ? {
-          set: moderatorIds.map((id: string) => ({ id }))
-        } : undefined
-      }
-    });
-  }
-
-  static async deleteCircle(id: string) {
-    return prisma.communityCircle.delete({ where: { id } });
   }
 
   // Enquiry Management

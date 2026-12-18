@@ -3,7 +3,6 @@ import path from 'path';
 import { prisma, ChatSender, EscalationLevel } from '../../db/client.js';
 import { logger } from '../../config/logger.js';
 import { AppError } from '../../common/middleware/errorHandler.js';
-import { nsp as peerlineNsp } from '../peerline/peerline.socket.js';
 import { CrisisAlertService } from '../safety/crisis-alert.service.js';
 
 const GROQ_API_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -1105,28 +1104,14 @@ ABSOLUTE RULES — NO EXCEPTIONS:
   }
 
   async getAggregatedChats(userId: string) {
-    // 1. Fetch Expert, Peer, and Gigi sessions in parallel
-    const [expertSessions, peerSessions, gigiSessionExisting] = await Promise.all([
+    // 1. Fetch Expert and Gigi sessions in parallel
+    const [expertSessions, gigiSessionExisting] = await Promise.all([
       prisma.expertChatSession.findMany({
         where: { userId },
         include: {
           expert: { select: { profile: { select: { displayName: true, avatarUrl: true } } } },
           messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { content: true, createdAt: true } }
         }
-      }),
-      prisma.peerLineSession.findMany({
-        where: {
-          OR: [{ menteeId: userId }, { mentorId: userId }],
-          NOT: {
-            AND: [{ menteeId: userId }, { mentorId: userId }]
-          }
-        },
-        include: {
-          mentor: { select: { profile: { select: { displayName: true, avatarUrl: true } } } },
-          mentee: { select: { profile: { select: { displayName: true, avatarUrl: true } } } },
-          PeerLineMessage: { orderBy: { sentAt: 'desc' }, take: 1, select: { content: true, sentAt: true } }
-        },
-        orderBy: { createdAt: 'desc' }
       }),
       prisma.chatSession.findFirst({
         where: { userId },
@@ -1154,67 +1139,7 @@ ABSOLUTE RULES — NO EXCEPTIONS:
       }
     }
 
-    // 3. Process peer sessions
-    const peerGroupsMap = new Map<string, typeof peerSessions>();
-    for (const session of peerSessions) {
-      const partnerId = session.menteeId === userId ? session.mentorId : session.menteeId;
-      if (!partnerId) continue;
-      if (!peerGroupsMap.has(partnerId)) {
-        peerGroupsMap.set(partnerId, []);
-      }
-      peerGroupsMap.get(partnerId)!.push(session);
-    }
-
-    const allPeerSessionIds = peerSessions.map(s => s.id);
-    let peerUnreadCounts = new Map<string, number>();
-    if (allPeerSessionIds.length > 0) {
-      const peerUnreads = await prisma.peerLineMessage.groupBy({
-        by: ['sessionId', 'senderRole'],
-        where: {
-          sessionId: { in: allPeerSessionIds },
-          isRead: false
-        },
-        _count: { id: true }
-      });
-      for (const row of peerUnreads) {
-        peerUnreadCounts.set(`${row.sessionId}:${(row.senderRole || '').toLowerCase()}`, row._count.id);
-      }
-    }
-
-    const peerAggregated = Array.from(peerGroupsMap.entries()).map(([partnerId, sessionsList]) => {
-      const activeSession = sessionsList.find(s => s.status === 'ACTIVE' || s.status === 'MATCHING');
-      const primarySession = activeSession || sessionsList[0];
-      if (!primarySession) return null;
-
-      const otherUser = primarySession.menteeId === userId ? primarySession.mentor : primarySession.mentee;
-      
-      let totalUnreadCount = 0;
-      for (const s of sessionsList) {
-        const isMentee = s.menteeId === userId;
-        const incomingRole = isMentee ? 'mentor' : 'mentee';
-        totalUnreadCount += peerUnreadCounts.get(`${s.id}:${incomingRole}`) || 0;
-      }
-
-      const latestMessage = primarySession.PeerLineMessage[0];
-      const isActive = Boolean(activeSession && (activeSession.status === 'ACTIVE' || activeSession.status === 'MATCHING'));
-      const isOnline = Boolean(peerlineNsp && peerlineNsp.adapter.rooms.get(`user_${partnerId}`)?.size);
-
-      return {
-        id: primarySession.id,
-        type: 'peer',
-        peerId: partnerId,
-        name: otherUser?.profile?.displayName || 'Peer',
-        avatarUrl: otherUser?.profile?.avatarUrl,
-        lastMessage: latestMessage?.content || 'Session started',
-        timestamp: latestMessage?.sentAt || primarySession.createdAt,
-        unreadCount: totalUnreadCount,
-        status: primarySession.status,
-        isActive,
-        isOnline
-      };
-    }).filter(Boolean);
-
-    // 4. Ensure Gigi session
+    // 3. Ensure Gigi session
     let gigiSession = gigiSessionExisting;
     if (!gigiSession) {
       const newSession = await prisma.chatSession.create({
@@ -1251,9 +1176,8 @@ ABSOLUTE RULES — NO EXCEPTIONS:
         unreadCount: expertUnreadMap.get(s.id) || 0,
         status: s.status,
         isActive: s.status === 'ACTIVE' || s.status === 'IN_PROGRESS',
-        isOnline: Boolean(peerlineNsp && peerlineNsp.adapter.rooms.get(`user_${s.expertId}`)?.size)
+        isOnline: false
       })),
-      ...(peerAggregated as any[])
     ];
 
     // Sort: Active sessions first, then by timestamp descending

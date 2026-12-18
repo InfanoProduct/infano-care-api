@@ -1,7 +1,5 @@
 import { Response } from "express";
 import { MindfulService } from "./mindful.service.js";
-import { QuestService } from "../quest/quest.service.js";
-import { logger } from "../../config/logger.js";
 
 export class MindfulController {
   static async list(req: any, res: Response) {
@@ -18,11 +16,6 @@ export class MindfulController {
       const { activityId } = req.body;
       const userId = req.user.id;
       const result = await MindfulService.completeActivity(userId, activityId);
-      
-      // Hook for gamification/quests
-      QuestService.evaluateCompletion(userId, { type: 'mindfulness_completed' })
-        .catch(err => logger.error({ err }, 'Quest evaluation failed for mindfulness_completed'));
-        
       res.json(result);
     } catch (e: any) {
       res.status(500).json({ success: false, message: e.message });
