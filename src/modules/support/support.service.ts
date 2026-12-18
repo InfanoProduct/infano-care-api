@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
-import { sendEmail } from "../../common/services/email.service.js";
+import { NotificationDispatcher } from "../notifications/notifications.service.js";
 
 const supportTicketModel = () => (prisma as any).supportTicket;
 const supportMessageModel = () => (prisma as any).supportMessage;
@@ -199,28 +199,26 @@ export class SupportService {
     extraBody?: string
   ) {
     if (!ticket?.customerEmail) return;
-    const subjectMap = {
-      CREATED: `[Infano Support] Ticket ${ticket.ticketCode} received`,
-      ADMIN_REPLY: `[Infano Support] New reply on ${ticket.ticketCode}`,
-      RESOLVED: `[Infano Support] Ticket ${ticket.ticketCode} resolved`,
-    };
-    const introMap = {
-      CREATED: `We've received your request (<strong>${ticket.ticketCode}</strong>): ${ticket.subject}. Our team will respond shortly.`,
-      ADMIN_REPLY: `Our support team replied to your ticket <strong>${ticket.ticketCode}</strong>:`,
-      RESOLVED: `Your support ticket <strong>${ticket.ticketCode}</strong> (${ticket.subject}) has been marked resolved.`,
-    };
-    const html = `
-      <div style="font-family: Arial, sans-serif; color: #3D2C4A; max-width: 560px; margin: 0 auto; padding: 20px;">
-        <h2 style="margin: 0 0 12px;">Infano Support</h2>
-        <p style="font-size: 14px; line-height: 1.6;">Hi ${ticket.customerName || "there"},</p>
-        <p style="font-size: 14px; line-height: 1.6;">${introMap[event]}</p>
-        ${extraBody ? `<div style="background:#F6F0FC;border-radius:10px;padding:12px 14px;margin:12px 0;font-size:14px;">${extraBody}</div>` : ""}
-        <p style="font-size: 12px; color: #6E5B7A; margin-top: 20px;">
-          Track anytime at <a href="https://infano.care/contact">infano.care/contact</a> or in your Parent Space Help Centre.
-        </p>
-      </div>
-    `;
-    await sendEmail(ticket.customerEmail, subjectMap[event], html);
+    const eventMap = {
+      CREATED: "SUPPORT_TICKET_CREATED",
+      ADMIN_REPLY: "SUPPORT_TICKET_REPLY",
+      RESOLVED: "SUPPORT_TICKET_RESOLVED",
+    } as const;
+
+    await NotificationDispatcher.dispatch({
+      type: eventMap[event],
+      recipient: {
+        userId: ticket.userId || undefined,
+        name: ticket.customerName || undefined,
+        email: ticket.customerEmail,
+      },
+      data: {
+        ticketCode: ticket.ticketCode,
+        subject: ticket.subject,
+        customerName: ticket.customerName || undefined,
+        extraBody,
+      },
+    });
   }
 
   static async createTicketFromEnquiry(enquiry: any) {
