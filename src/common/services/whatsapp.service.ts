@@ -43,14 +43,19 @@ export async function sendOrderConfirmationWhatsApp(
     address: string;
   }
 ) {
-  const templateName = process.env.WHATSAPP_TEMPLATE_ORDER_CONFIRMATION || "order_confirmation";
-  const params = [
-    data.customerName || "Customer",
-    data.orderId,
-    data.bookTitle,
-    data.address,
-  ];
-  return sendWhatsAppTemplate(phone, templateName, params);
+  const result = await WhatsAppProvider.sendEvent({
+    event: "order.placed",
+    phone,
+    name: data.customerName || "Customer",
+    eventId: `order-placed:${data.orderId}`,
+    data: {
+      parent_name: data.customerName || "Customer",
+      order_id: data.orderId,
+      book_title: data.bookTitle,
+      shipping_address: data.address,
+    },
+  });
+  return result.skipped ? null : { success: result.success, messageId: result.providerMessageId, error: result.error };
 }
 
 /**
@@ -65,14 +70,19 @@ export async function sendOrderShippedWhatsApp(
     deliveryDate: string;
   }
 ) {
-  const templateName = process.env.WHATSAPP_TEMPLATE_ORDER_SHIPPED || "order_shipped";
-  const params = [
-    data.customerName || "Customer",
-    data.orderId,
-    data.trackUrl || "https://infano.care/login",
-    data.deliveryDate,
-  ];
-  return sendWhatsAppTemplate(phone, templateName, params);
+  const result = await WhatsAppProvider.sendEvent({
+    event: "order.shipped",
+    phone,
+    name: data.customerName || "Customer",
+    eventId: `order-shipped:${data.orderId}`,
+    data: {
+      parent_name: data.customerName || "Customer",
+      order_id: data.orderId,
+      tracking_url: data.trackUrl || "https://infano.care/login",
+      delivery_date: data.deliveryDate,
+    },
+  });
+  return result.skipped ? null : { success: result.success, messageId: result.providerMessageId, error: result.error };
 }
 
 /**
@@ -86,11 +96,16 @@ export async function sendOrderDeliveredWhatsApp(
     feedbackUrl: string;
   }
 ) {
-  const templateName = process.env.WHATSAPP_TEMPLATE_ORDER_DELIVERED || "order_delivered";
-  const params = [
-    data.customerName || "Customer",
-    data.orderId,
-    data.feedbackUrl || "https://infano.care/store/track",
-  ];
-  return sendWhatsAppTemplate(phone, templateName, params);
+  const result = await WhatsAppProvider.sendEvent({
+    event: "order.delivered",
+    phone,
+    name: data.customerName || "Customer",
+    eventId: `order-delivered:${data.orderId}`,
+    data: {
+      parent_name: data.customerName || "Customer",
+      order_id: data.orderId,
+      view_order_url: data.feedbackUrl || "https://infano.care/store/track",
+    },
+  });
+  return result.skipped ? null : { success: result.success, messageId: result.providerMessageId, error: result.error };
 }

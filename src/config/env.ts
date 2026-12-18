@@ -59,17 +59,6 @@ const envSchema = z.object({
   KONNECTLY_BASE_URL: z.string().optional().default("https://app.konnectly.ai/v1"),
   KONNECTLY_API_KEY: z.string().optional(),
   KONNECTLY_WEBHOOK_SECRET: z.string().optional(),
-  WHATSAPP_TEMPLATE_ORDER_CONFIRMATION: z.string().optional().default("order_confirmation"),
-  WHATSAPP_TEMPLATE_ORDER_SHIPPED: z.string().optional().default("order_shipped"),
-  WHATSAPP_TEMPLATE_ORDER_DELIVERED: z.string().optional().default("order_delivered"),
-  WHATSAPP_TEMPLATE_DEMO_BOOKED: z.string().optional(),
-  WHATSAPP_TEMPLATE_PROGRAM_ENROLLED: z.string().optional(),
-  WHATSAPP_TEMPLATE_SESSION_SCHEDULED: z.string().optional(),
-  WHATSAPP_TEMPLATE_SESSION_RESCHEDULED: z.string().optional(),
-  WHATSAPP_TEMPLATE_SESSION_REMINDER_15M: z.string().optional(),
-  WHATSAPP_TEMPLATE_CRISIS_ALERT: z.string().optional(),
-  WHATSAPP_TEMPLATE_WEEKLY_SUMMARY: z.string().optional(),
-  WHATSAPP_TEMPLATE_LESSON_NUDGE: z.string().optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;

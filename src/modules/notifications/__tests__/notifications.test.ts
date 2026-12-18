@@ -39,7 +39,7 @@ test("WhatsAppProvider skips when KONNECTLY_API_KEY is missing", async () => {
   env.KONNECTLY_API_KEY = prev;
 });
 
-test("WhatsAppProvider sends Konnectly /v1/messages payload and classifies errors", async () => {
+test("WhatsAppProvider.sendEvent triggers Konnectly /v1/events and classifies errors", async () => {
   const prevKey = env.KONNECTLY_API_KEY;
   env.KONNECTLY_API_KEY = "ok_test_key";
 
@@ -52,39 +52,42 @@ test("WhatsAppProvider sends Konnectly /v1/messages payload and classifies error
     capturedInit = init;
     return new Response(
       JSON.stringify({
-        data: { id: "msg_123", status: "queued", wa_message_id: "wamid.abc" },
+        data: { id: "evt_123", event: "order.shipped", contact_id: "c_1", flows_started: 1 },
       }),
       { status: 200, headers: { "Content-Type": "application/json" } }
     );
   }) as typeof fetch;
 
   try {
-    const okRes = await WhatsAppProvider.sendTemplate({
+    const okRes = await WhatsAppProvider.sendEvent({
+      event: "order.shipped",
       phone: "9876543210",
-      templateName: "order_shipped",
-      templateParams: ["Asha", "INF-100", "https://track.example.com"],
-      idempotencyKey: "order-shipped:100:WHATSAPP",
+      name: "Asha",
+      email: "asha@example.com",
+      eventId: "order-shipped:100:WHATSAPP",
+      data: {
+        order_id: "INF-100",
+        tracking_url: "https://track.example.com",
+      },
     });
 
     assert.equal(okRes.success, true);
-    assert.equal(okRes.providerMessageId, "wamid.abc");
-    assert.equal(capturedUrl, "https://app.konnectly.ai/v1/messages");
+    assert.equal(okRes.providerMessageId, "evt_123");
+    assert.equal(capturedUrl, "https://app.konnectly.ai/v1/events");
 
     const headers = capturedInit?.headers as Record<string, string>;
     assert.equal(headers["Authorization"], "Bearer ok_test_key");
     assert.equal(headers["Idempotency-Key"], "order-shipped:100:WHATSAPP");
 
     const parsedBody = JSON.parse(String(capturedInit?.body));
-    assert.equal(parsedBody.to, "+919876543210");
-    assert.equal(parsedBody.type, "template");
-    assert.deepEqual(parsedBody.template, {
-      name: "order_shipped",
-      language: "en",
-      variables: {
-        "1": "Asha",
-        "2": "INF-100",
-        "3": "https://track.example.com",
-      },
+    assert.equal(parsedBody.event, "order.shipped");
+    assert.equal(parsedBody.phone, "+919876543210");
+    assert.equal(parsedBody.name, "Asha");
+    assert.equal(parsedBody.email, "asha@example.com");
+    assert.equal(parsedBody.event_id, "order-shipped:100:WHATSAPP");
+    assert.deepEqual(parsedBody.data, {
+      order_id: "INF-100",
+      tracking_url: "https://track.example.com",
     });
 
     // 429 should be retryable
@@ -93,24 +96,22 @@ test("WhatsAppProvider sends Konnectly /v1/messages payload and classifies error
         status: 429,
       })) as typeof fetch;
 
-    const rateRes = await WhatsAppProvider.sendTemplate({
+    const rateRes = await WhatsAppProvider.sendEvent({
+      event: "order.shipped",
       phone: "9876543210",
-      templateName: "order_shipped",
-      templateParams: ["Asha"],
     });
     assert.equal(rateRes.success, false);
     assert.equal(rateRes.retryable, true);
 
     // 404 should not be retryable
     globalThis.fetch = (async () =>
-      new Response(JSON.stringify({ error: { code: "not_found", message: "Template missing" } }), {
+      new Response(JSON.stringify({ error: { code: "not_found", message: "Flow missing" } }), {
         status: 404,
       })) as typeof fetch;
 
-    const notFoundRes = await WhatsAppProvider.sendTemplate({
+    const notFoundRes = await WhatsAppProvider.sendEvent({
+      event: "unknown.event",
       phone: "9876543210",
-      templateName: "missing_tpl",
-      templateParams: ["Asha"],
     });
     assert.equal(notFoundRes.success, false);
     assert.equal(notFoundRes.retryable, false);

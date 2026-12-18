@@ -5,7 +5,7 @@ import { prisma } from "../../db/client.js";
 import { redis } from "../../db/redis.js";
 import { compileEmailTemplate } from "../../common/services/template.service.js";
 import { EmailProvider, type SendEmailPayload } from "./providers/email.provider.js";
-import { WhatsAppProvider, type SendWhatsAppTemplatePayload } from "./providers/whatsapp.provider.js";
+import { WhatsAppProvider, type SendWhatsAppEventPayload } from "./providers/whatsapp.provider.js";
 import type {
   ChannelDispatchResult,
   DispatchSummary,
@@ -248,154 +248,141 @@ async function buildEmailPayload(event: NotificationEvent): Promise<SendEmailPay
   }
 }
 
-function buildWhatsAppPayload(event: NotificationEvent): SendWhatsAppTemplatePayload | null {
+function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEventPayload | null {
   const phone = event.recipient.phone?.trim();
   if (!phone) return null;
+
+  const base = {
+    phone,
+    country: event.recipient.country,
+    name: event.recipient.name,
+    email: event.recipient.email,
+    eventId: event.idempotencyKey ? `${event.idempotencyKey}:WHATSAPP` : undefined,
+  };
 
   switch (event.type) {
     case "ORDER_PLACED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName: env.WHATSAPP_TEMPLATE_ORDER_CONFIRMATION || "order_confirmation",
-        templateParams: [
-          event.data.parentName || "Customer",
-          event.data.orderId,
-          event.data.bookTitle,
-          event.data.shippingAddress.full_address,
-        ],
+        ...base,
+        event: "order.placed",
+        data: {
+          order_id: event.data.orderId,
+          parent_name: event.data.parentName || "Customer",
+          book_title: event.data.bookTitle,
+          shipping_address: event.data.shippingAddress.full_address,
+          total: event.data.total,
+          payment_method: event.data.paymentMethod,
+          track_order_url: event.data.trackOrderUrl,
+        },
       };
 
     case "ORDER_SHIPPED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName: env.WHATSAPP_TEMPLATE_ORDER_SHIPPED || "order_shipped",
-        templateParams: [
-          event.data.parentName || "Customer",
-          event.data.orderId,
-          event.data.trackingUrl || "https://infano.care/login",
-          event.data.deliveryDate,
-        ],
+        ...base,
+        event: "order.shipped",
+        data: {
+          order_id: event.data.orderId,
+          parent_name: event.data.parentName || "Customer",
+          courier_name: event.data.courierName,
+          tracking_id: event.data.trackingId,
+          tracking_url: event.data.trackingUrl || "https://infano.care/login",
+          delivery_date: event.data.deliveryDate,
+        },
       };
 
     case "ORDER_DELIVERED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName: env.WHATSAPP_TEMPLATE_ORDER_DELIVERED || "order_delivered",
-        templateParams: [
-          event.data.parentName || "Customer",
-          event.data.orderId,
-          event.data.viewOrderUrl || "https://infano.care/store/track",
-        ],
+        ...base,
+        event: "order.delivered",
+        data: {
+          order_id: event.data.orderId,
+          parent_name: event.data.parentName || "Customer",
+          delivery_date: event.data.deliveryDate,
+          view_order_url: event.data.viewOrderUrl || "https://infano.care/store/track",
+        },
       };
 
-    case "DEMO_BOOKED": {
-      const templateName = env.WHATSAPP_TEMPLATE_DEMO_BOOKED;
-      if (!templateName) return null;
+    case "DEMO_BOOKED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.parentName || "Parent",
-          event.data.slotDate || "Upcoming",
-          event.data.slotTime || "",
-        ],
+        ...base,
+        event: "demo.booked",
+        data: {
+          parent_name: event.data.parentName || "Parent",
+          slot_date: event.data.slotDate || "Upcoming",
+          slot_time: event.data.slotTime || "",
+          amount: event.data.amount ?? "",
+        },
       };
-    }
 
-    case "PROGRAM_ENROLLED": {
-      const templateName = env.WHATSAPP_TEMPLATE_PROGRAM_ENROLLED;
-      if (!templateName) return null;
+    case "PROGRAM_ENROLLED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.recipientName || "Parent",
-          event.data.programTitle,
-          event.data.batchName || "Upcoming Batch",
-        ],
+        ...base,
+        event: "program.enrolled",
+        data: {
+          recipient_name: event.data.recipientName || "Parent",
+          program_title: event.data.programTitle,
+          batch_name: event.data.batchName || "Upcoming Batch",
+        },
       };
-    }
 
     case "SESSION_SCHEDULED":
-    case "SESSION_RESCHEDULED": {
-      const templateName =
-        event.type === "SESSION_RESCHEDULED"
-          ? env.WHATSAPP_TEMPLATE_SESSION_RESCHEDULED
-          : env.WHATSAPP_TEMPLATE_SESSION_SCHEDULED;
-      if (!templateName) return null;
+    case "SESSION_RESCHEDULED":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.recipientName || "Parent",
-          event.data.programTitle,
-          event.data.formattedDate,
-          event.data.formattedTime,
-          event.data.meetLink || "https://infano.care/login",
-        ],
+        ...base,
+        event: event.type === "SESSION_RESCHEDULED" ? "session.rescheduled" : "session.scheduled",
+        data: {
+          recipient_name: event.data.recipientName || "Parent",
+          program_title: event.data.programTitle,
+          session_title: event.data.sessionTitle || "",
+          batch_name: event.data.batchName || "",
+          date: event.data.formattedDate,
+          time: event.data.formattedTime,
+          expert_name: event.data.expertName || "",
+          meet_link: event.data.meetLink || "https://infano.care/login",
+        },
       };
-    }
 
-    case "SESSION_REMINDER_15M": {
-      const templateName = env.WHATSAPP_TEMPLATE_SESSION_REMINDER_15M;
-      if (!templateName) return null;
+    case "SESSION_REMINDER_15M":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.recipientName || "there",
-          event.data.counterpartName,
-          event.data.meetLink || "https://infano.care/login",
-        ],
+        ...base,
+        event: "session.reminder_15m",
+        data: {
+          recipient_name: event.data.recipientName || "there",
+          counterpart_name: event.data.counterpartName,
+          meet_link: event.data.meetLink || "https://infano.care/login",
+        },
       };
-    }
 
-    case "CRISIS_ALERT": {
-      const templateName = env.WHATSAPP_TEMPLATE_CRISIS_ALERT;
-      if (!templateName) return null;
+    case "CRISIS_ALERT":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [event.data.teenName, event.data.sourceLabel],
+        ...base,
+        event: "safety.crisis_alert",
+        data: {
+          teen_name: event.data.teenName,
+          source_label: event.data.sourceLabel,
+        },
       };
-    }
 
-    case "WEEKLY_PARENT_SUMMARY": {
-      const templateName = env.WHATSAPP_TEMPLATE_WEEKLY_SUMMARY;
-      if (!templateName) return null;
+    case "WEEKLY_PARENT_SUMMARY":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.parentName || "Parent",
-          event.data.learnerName,
-          event.data.summaryText || "Review this week's milestones in your Parent Space.",
-        ],
+        ...base,
+        event: "parent.weekly_summary",
+        data: {
+          parent_name: event.data.parentName || "Parent",
+          learner_name: event.data.learnerName,
+          summary_text: event.data.summaryText || "Review this week's milestones in your Parent Space.",
+        },
       };
-    }
 
-    case "LESSON_NUDGE": {
-      const templateName = env.WHATSAPP_TEMPLATE_LESSON_NUDGE;
-      if (!templateName) return null;
+    case "LESSON_NUDGE":
       return {
-        phone,
-        country: event.recipient.country,
-        templateName,
-        templateParams: [
-          event.data.parentName || "Parent",
-          event.data.learnerName,
-        ],
+        ...base,
+        event: "parent.lesson_nudge",
+        data: {
+          parent_name: event.data.parentName || "Parent",
+          learner_name: event.data.learnerName,
+        },
       };
-    }
 
     default:
       return null;
@@ -760,29 +747,26 @@ export class NotificationDispatcher {
           });
           continue;
         }
-        const waPayload = buildWhatsAppPayload(event);
-        if (!waPayload) {
+        const waEvent = buildKonnectlyEventPayload(event);
+        if (!waEvent) {
           results.push({
             channel,
-            result: { success: false, skipped: true, error: `No WhatsApp template for ${event.type}` },
+            result: { success: false, skipped: true, error: `No WhatsApp event mapping for ${event.type}` },
           });
           continue;
         }
         const optOutReason = await this.checkOptOut(event, "WHATSAPP");
         if (optOutReason) {
-          await this.logSkippedOptOut(event, "WHATSAPP", optOutReason, waPayload.templateName);
+          await this.logSkippedOptOut(event, "WHATSAPP", optOutReason, waEvent.event);
           results.push({
             channel,
             result: { success: false, skipped: true, error: optOutReason },
           });
           continue;
         }
-        const logId = await this.createDeliveryLog(event, "WHATSAPP", waPayload.templateName);
+        const logId = await this.createDeliveryLog(event, "WHATSAPP", waEvent.event);
         const { result: res, attempts } = await this.executeWithRetry(() =>
-          WhatsAppProvider.sendTemplate({
-            ...waPayload,
-            idempotencyKey: event.idempotencyKey ? `${event.idempotencyKey}:WHATSAPP` : undefined,
-          })
+          WhatsAppProvider.sendEvent(waEvent)
         );
         await this.finalizeDeliveryLog(logId, res, attempts);
         if (res.success && event.idempotencyKey) {
