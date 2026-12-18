@@ -4,6 +4,7 @@ import { prisma } from "../db/client.js";
 import { redis } from "../db/redis.js";
 import { logger } from "../config/logger.js";
 import { NotificationDispatcher } from "../modules/notifications/notifications.service.js";
+import { formatOrderCode } from "../modules/support/support.service.js";
 
 async function acquireShopCronLock(jobName: string, ttlSeconds: number): Promise<boolean> {
   try {
@@ -91,7 +92,7 @@ export function initShopJobs() {
           },
           data: {
             customerName: order.guestName || "there",
-            orderId: order.id.slice(0, 8).toUpperCase(),
+            orderId: (order as any).orderNumber || formatOrderCode(order.id) || order.id,
             total: `${sym}${order.totalAmount}`,
           },
         }).catch((err: unknown) =>

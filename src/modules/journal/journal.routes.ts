@@ -17,7 +17,6 @@ router.use(authenticate);
 router.post("/entries", JournalController.createEntry);
 router.get("/entries", JournalController.listEntries);
 router.get("/entries/:id", JournalController.getEntry);
-router.post("/entries/:id/share", JournalController.shareToCommunity);
 router.put("/entries/:id", JournalController.updateEntry);
 router.delete("/entries/:id", JournalController.deleteEntry);
 

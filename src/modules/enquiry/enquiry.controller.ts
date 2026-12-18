@@ -21,7 +21,6 @@ const enquirySchema = z.object({
   goals: z.string().optional(),
   details: z.string().optional(),
   ngoDetail: z.string().optional(),
-  peerMentorName: z.string().optional(),
   preferredDate: z.string().optional(),
 }).superRefine((data, ctx) => {
   if (data.type !== "school_health_check") return;

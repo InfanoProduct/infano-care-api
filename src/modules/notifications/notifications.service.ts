@@ -42,8 +42,10 @@ async function buildEmailPayload(event: NotificationEvent): Promise<SendEmailPay
   switch (event.type) {
     case "ORDER_PLACED": {
       const d = event.data;
-      const subject = `Order #${d.orderId} - Your Gigi-Book is on its way to making a difference! 🌸`;
-      const preheaderText = "Order confirmed. Here's what happens next.";
+      const subject = `Order #${d.orderId} - Order Confirmed! 🌸`;
+      const preheaderText = d.hasPhysicalItems === false
+        ? "Order confirmed. Your digital access is ready!"
+        : "Order confirmed. Here's what happens next.";
       const isCOD =
         d.paymentMethod === "COD" ||
         d.paymentMethod === "Cash on Delivery" ||
@@ -64,6 +66,8 @@ async function buildEmailPayload(event: NotificationEvent): Promise<SendEmailPay
         is_free_delivery: d.isFreeDelivery,
         track_order_url: d.trackOrderUrl,
         view_order_url: d.viewOrderUrl,
+        has_physical_items: d.hasPhysicalItems ?? true,
+        has_digital_items: d.hasDigitalItems ?? false,
         isCOD,
         subject,
         preheaderText,
@@ -73,7 +77,7 @@ async function buildEmailPayload(event: NotificationEvent): Promise<SendEmailPay
 
     case "ORDER_SHIPPED": {
       const d = event.data;
-      const subject = `Order #${d.orderId} - Your Gigi-Book has been shipped! 📦`;
+      const subject = `Order #${d.orderId} - Your Infano Care order has been shipped! 📦`;
       const preheaderText = "Track your package in real-time.";
       const html = await compileEmailTemplate("order-shipped", {
         parent_name: d.parentName,
@@ -274,7 +278,7 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
           order_id: event.data.orderId,
           parent_name: event.data.parentName || "Customer",
           book_title: event.data.bookTitle,
-          shipping_address: event.data.shippingAddress.full_address,
+          shipping_address: event.data.shippingAddress?.full_address || "",
           total: event.data.total,
           payment_method: event.data.paymentMethod,
           is_cod: isCod,

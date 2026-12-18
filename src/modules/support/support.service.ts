@@ -119,7 +119,7 @@ export class SupportService {
         },
       });
       if (order) {
-        orderCode = orderCode || formatOrderCode(order.id);
+        orderCode = (order as any).orderNumber || orderCode || formatOrderCode(order.id);
         invoiceId = invoiceId || (order as any).invoiceId || null;
         const firstItem = order.items?.[0];
         const prod = firstItem?.product;
@@ -229,8 +229,6 @@ export class SupportService {
         ? `School Enquiry: ${enquiry.schoolName || enquiry.contactName || "Institution"}`
         : type === "partner"
         ? `Partnership Enquiry: ${enquiry.contactName || enquiry.ngoDetail || "Partner"}`
-        : type === "peer_connect"
-        ? `Peer Mentor Connect: ${enquiry.peerMentorName || enquiry.contactName || "Request"}`
         : type === "parent"
         ? `Parent Enquiry: ${enquiry.contactName || "Parent"}`
         : `Enquiry (${type}): ${enquiry.contactName || enquiry.email || "Visitor"}`;

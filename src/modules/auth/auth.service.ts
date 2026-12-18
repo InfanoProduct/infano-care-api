@@ -188,7 +188,7 @@ export class AuthService {
   }
 
   // ── 2. Verify OTP ───────────────────────────────────────────────────────────
-  static async verifyOtp(phone: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
+  static async verifyOtp(phone: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
     const finalPhone = normalizePhone(phone);
 
     // Select all potential fields to satisfy type requirements across logical paths
@@ -223,7 +223,6 @@ export class AuthService {
             lastActiveAt: true
           }
         },
-        peerApplication: { select: { status: true } },
         profile: { select: { displayName: true, pronouns: true, totalPoints: true, totalCoins: true, avatarUrl: true } }
       }
     });
@@ -382,7 +381,6 @@ export class AuthService {
       userId: finalUser.id,
       hasParentPin: Boolean(finalUser.parentPin),
       learners: finalUser.learners || [],
-      peerApplicationStatus: finalUser.peerApplication?.status || 'none',
       profile: finalUser.profile ?? null,
       contentTier: finalUser.contentTier ?? null
     };
@@ -417,7 +415,7 @@ export class AuthService {
   }
 
   // ── 2b. Verify Email OTP ──────────────────────────────────────────────────
-  static async verifyEmailOtp(email: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; peerApplicationStatus: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
+  static async verifyEmailOtp(email: string, otp: string): Promise<{ accessToken: string; refreshToken: string; isNewUser: boolean; onboardingStep: number; onboardingStage: number; accountStatus: string; isOnboardingCompleted: boolean; role: string | null; userId: string; tempToken: string; profile?: any; contentTier?: string | null; hasParentPin?: boolean; learners?: any[] }> {
     const finalEmail = email.trim().toLowerCase();
     logger.info({ email: finalEmail }, "[AUTH] verifyEmailOtp request received");
 
@@ -440,7 +438,6 @@ export class AuthService {
         contentTier: true,
         onboardingCompletedAt: true,
         role: true,
-        peerApplication: { select: { status: true } },
         profile: { select: { displayName: true, pronouns: true, totalPoints: true, totalCoins: true, avatarUrl: true } }
       }
     });
@@ -468,7 +465,6 @@ export class AuthService {
           contentTier: true,
           onboardingCompletedAt: true,
           role: true,
-          peerApplication: { select: { status: true } },
           profile: { select: { displayName: true, pronouns: true, totalPoints: true, totalCoins: true, avatarUrl: true } }
         }
       });
@@ -522,7 +518,6 @@ export class AuthService {
       isOnboardingCompleted: isFullyOnboarded,
       role: finalUser.role,
       userId: finalUser.id,
-      peerApplicationStatus: finalUser.peerApplication?.status || 'none',
       profile: finalUser.profile ?? null,
       contentTier: finalUser.contentTier ?? null
     };
@@ -581,7 +576,6 @@ export class AuthService {
         contentTier: true,
         accountStatus: true,
         onboardingStep: true,
-        peerApplication: { select: { status: true } }
       }
     });
     if (!user) throw new AppError("User not found.", 404);
@@ -604,7 +598,6 @@ export class AuthService {
       accessToken: newAccess,
       refreshToken: newRefresh,
       role: user.role,
-      peerApplicationStatus: user.peerApplication?.status || 'none'
     };
   }
 
@@ -665,11 +658,6 @@ export class AuthService {
 
     await redis.setex(`rt:${jti}`, 30 * 24 * 60 * 60, user.id);
 
-    const userWithApp = await prisma.user.findUnique({
-      where: { id: user.id },
-      select: { peerApplication: { select: { status: true } } }
-    });
-
     return {
       accessToken,
       refreshToken,
@@ -677,7 +665,6 @@ export class AuthService {
       username: user.username,
       role: user.role,
       requiresPasswordReset: (user.role === "SCHOOL_COORDINATOR" && user.accountStatus === "PENDING_SETUP") || (user.role === "EXPERT" && password === "Expert@123"),
-      peerApplicationStatus: userWithApp?.peerApplication?.status || 'none'
     };
   }
 
