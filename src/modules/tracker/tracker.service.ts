@@ -2,8 +2,7 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { encryptNote, decryptNote } from "../../common/utils/encryption.js";
 import { PredictionEngine } from "./prediction.engine.js";
-import { GamificationService } from "../quest/gamification.service.js";
-import { QuestService } from "../quest/quest.service.js";
+import { GamificationService } from "../rewards/gamification.service.js";
 
 export class TrackerService {
   /**
@@ -78,32 +77,14 @@ export class TrackerService {
     // 4. Trigger Cycle Recalculation if Period Flow changed
     let cycleUpdated = false;
     let milestone: string | null = null;
-    let extraQuestPoints = 0;
 
     if (details.flow && details.flow !== "none" && details.flow !== "ended") {
       const result = await this.handlePeriodStart(userId, logDate, wasWatching);
       cycleUpdated = true;
       if (result.firstPeriod) milestone = "first_period";
-      extraQuestPoints += await QuestService.evaluateCompletion(userId, { type: "period_start_marked" });
     }
 
-    if (details.flow === "ended") {
-      extraQuestPoints += await QuestService.evaluateCompletion(userId, { type: "period_end_marked" });
-    }
-
-    // 5. Award points ONLY for a brand-new log saved for TODAY
-    //    - Edits to existing logs → no points
-    //    - Logging past days → no points
-    //    - Points come exclusively from active quest rewards
-    //    - Once all quests are exhausted, no further points are given
-    let totalPoints = extraQuestPoints;
-    const today = new Date();
-    const isToday = logDate.toISOString().split('T')[0] === today.toISOString().split('T')[0];
-
-    if (isToday) {
-      const questPoints = await QuestService.evaluateCompletion(userId, { type: "log_saved" });
-      totalPoints += questPoints;
-    }
+    let totalPoints = 0;
 
     if (milestone === "first_period") {
       totalPoints += 200;
@@ -291,24 +272,6 @@ export class TrackerService {
       });
     }
 
-    if (latestRecord) {
-      try {
-        const { QuestService } = await import("../quest/quest.service.js");
-        await QuestService.evaluateCompletion(userId, { type: "period_start_marked" });
-      } catch (e) {
-        console.error("[TRACKER] Failed to trigger quest completion for period start:", e);
-      }
-    }
-
-    if (latestRecord && latestRecord.periodEndDate) {
-      try {
-        const { QuestService } = await import("../quest/quest.service.js");
-        await QuestService.evaluateCompletion(userId, { type: "period_end_marked" });
-      } catch (e) {
-        console.error("[TRACKER] Failed to trigger quest completion for period end:", e);
-      }
-    }
-
     return { success: true, isNewCycle: !nearestRecord, prediction };
   }
 
@@ -364,10 +327,7 @@ export class TrackerService {
       // 4. Recalculate Baselines
       await this.recalculateBaselines(userId);
 
-      // 5. Update Badge Progress
-      await QuestService.updateBadgeProgress(userId, "period_logged", { date });
-
-      // 6. Milestone: Detect Watching -> Active transition
+      // 5. Milestone: Detect Watching -> Active transition
       if (wasWatching) {
         firstPeriod = true;
         // Award 200 points for first period milestone
@@ -545,13 +505,6 @@ export class TrackerService {
         "Completed Period Tracker Setup (+100 XP • +15 Coins)"
       );
     }
-    // Evaluate quest completion for cycle setup
-    try {
-      await QuestService.evaluateCompletion(userId, { type: "cycle_setup_completed" });
-    } catch (e) {
-      console.error("[TRACKER] Failed to trigger quest completion for setup:", e);
-    }
-
     return profile;
   }
 

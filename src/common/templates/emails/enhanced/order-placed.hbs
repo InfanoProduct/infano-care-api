@@ -142,6 +142,7 @@
   <div style="border-top: 1px solid #E5E7EB; padding-top: 30px;">
     <table style="width: 100%;">
       <tr>
+        {{#if has_physical_items}}
         <td class="mobile-block mobile-pr-0"
           style="width: 50%; vertical-align: top; padding-right: 15px; padding-bottom: 20px;">
           <div
@@ -155,6 +156,21 @@
               {{shipping_address.full_address}}</p>
           </div>
         </td>
+        {{else}}
+        <td class="mobile-block mobile-pr-0"
+          style="width: 50%; vertical-align: top; padding-right: 15px; padding-bottom: 20px;">
+          <div
+            style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 8px; padding: 16px; min-height: 100px;">
+            <h4
+              style="margin: 0 0 10px 0; font-family: 'Poppins', sans-serif; font-size: 12px; color: #9C27B0; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">
+              ⚡ Delivery</h4>
+            <p style="margin: 0; color: #374151; font-size: 13.5px; line-height: 1.5; font-weight: 600;">
+              Instant Digital Access</p>
+            <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px; line-height: 1.5;">
+              Unlocked in your Infano Care space</p>
+          </div>
+        </td>
+        {{/if}}
         <td class="mobile-block mobile-pl-0" style="width: 50%; vertical-align: top; padding-left: 15px;">
           <div
             style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 8px; padding: 16px; min-height: 100px;">
