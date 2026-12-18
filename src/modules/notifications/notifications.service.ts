@@ -19,17 +19,19 @@ const IDEMPOTENCY_TTL_SECONDS = 60 * 60 * 24; // 24 hours
 
 function getDefaultChannels(type: NotificationEventType): NotificationChannel[] {
   switch (type) {
-    case "AUTH_OTP":
-    case "CONSENT_REQUEST":
-    case "SUPPORT_TICKET_CREATED":
-    case "SUPPORT_TICKET_REPLY":
-    case "SUPPORT_TICKET_RESOLVED":
-      return ["EMAIL"];
+    case "ORDER_PLACED":
+    case "ORDER_SHIPPED":
+    case "ORDER_DELIVERED":
+      return ["EMAIL", "WHATSAPP"];
+    case "ORDER_OUT_FOR_DELIVERY":
+    case "CART_REMINDER":
+      return ["WHATSAPP"];
     case "WEEKLY_PARENT_SUMMARY":
     case "LESSON_NUDGE":
-      return ["WHATSAPP"];
+      // No approved WhatsApp templates yet; skip until marketing adds them
+      return [];
     default:
-      return ["EMAIL", "WHATSAPP"];
+      return ["EMAIL"];
   }
 }
 
@@ -261,10 +263,13 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
   };
 
   switch (event.type) {
-    case "ORDER_PLACED":
+    case "ORDER_PLACED": {
+      const isCod =
+        event.data.paymentMethod === "COD" ||
+        event.data.paymentMethod.toLowerCase().includes("cash on delivery");
       return {
         ...base,
-        event: "order.placed",
+        event: isCod ? "order.cod_confirmation" : "order.placed",
         data: {
           order_id: event.data.orderId,
           parent_name: event.data.parentName || "Customer",
@@ -272,9 +277,11 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
           shipping_address: event.data.shippingAddress.full_address,
           total: event.data.total,
           payment_method: event.data.paymentMethod,
+          is_cod: isCod,
           track_order_url: event.data.trackOrderUrl,
         },
       };
+    }
 
     case "ORDER_SHIPPED":
       return {
@@ -290,6 +297,16 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
         },
       };
 
+    case "ORDER_OUT_FOR_DELIVERY":
+      return {
+        ...base,
+        event: "order.out_for_delivery",
+        data: {
+          order_id: event.data.orderId,
+          parent_name: event.data.parentName || "Customer",
+        },
+      };
+
     case "ORDER_DELIVERED":
       return {
         ...base,
@@ -302,85 +319,14 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
         },
       };
 
-    case "DEMO_BOOKED":
+    case "CART_REMINDER":
       return {
         ...base,
-        event: "demo.booked",
+        event: "cart.reminder",
         data: {
-          parent_name: event.data.parentName || "Parent",
-          slot_date: event.data.slotDate || "Upcoming",
-          slot_time: event.data.slotTime || "",
-          amount: event.data.amount ?? "",
-        },
-      };
-
-    case "PROGRAM_ENROLLED":
-      return {
-        ...base,
-        event: "program.enrolled",
-        data: {
-          recipient_name: event.data.recipientName || "Parent",
-          program_title: event.data.programTitle,
-          batch_name: event.data.batchName || "Upcoming Batch",
-        },
-      };
-
-    case "SESSION_SCHEDULED":
-    case "SESSION_RESCHEDULED":
-      return {
-        ...base,
-        event: event.type === "SESSION_RESCHEDULED" ? "session.rescheduled" : "session.scheduled",
-        data: {
-          recipient_name: event.data.recipientName || "Parent",
-          program_title: event.data.programTitle,
-          session_title: event.data.sessionTitle || "",
-          batch_name: event.data.batchName || "",
-          date: event.data.formattedDate,
-          time: event.data.formattedTime,
-          expert_name: event.data.expertName || "",
-          meet_link: event.data.meetLink || "https://infano.care/login",
-        },
-      };
-
-    case "SESSION_REMINDER_15M":
-      return {
-        ...base,
-        event: "session.reminder_15m",
-        data: {
-          recipient_name: event.data.recipientName || "there",
-          counterpart_name: event.data.counterpartName,
-          meet_link: event.data.meetLink || "https://infano.care/login",
-        },
-      };
-
-    case "CRISIS_ALERT":
-      return {
-        ...base,
-        event: "safety.crisis_alert",
-        data: {
-          teen_name: event.data.teenName,
-          source_label: event.data.sourceLabel,
-        },
-      };
-
-    case "WEEKLY_PARENT_SUMMARY":
-      return {
-        ...base,
-        event: "parent.weekly_summary",
-        data: {
-          parent_name: event.data.parentName || "Parent",
-          learner_name: event.data.learnerName,
-          summary_text: event.data.summaryText || "Review this week's milestones in your Parent Space.",
-        },
-      };
-
-    case "LESSON_NUDGE":
-      return {
-        ...base,
-        event: "parent.lesson_nudge",
-        data: {
-          parent_name: event.data.parentName || "Parent",
-          learner_name: event.data.learnerName,
+          customer_name: event.data.customerName || "there",
+          order_id: event.data.orderId,
+          total: event.data.total || "",
         },
       };
 
@@ -391,7 +337,9 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
 
 function getDefaultCategory(type: NotificationEventType): NotificationCategory {
   if (type === "CRISIS_ALERT") return "SAFETY";
-  if (type === "WEEKLY_PARENT_SUMMARY" || type === "LESSON_NUDGE") return "MARKETING";
+  if (type === "WEEKLY_PARENT_SUMMARY" || type === "LESSON_NUDGE" || type === "CART_REMINDER") {
+    return "MARKETING";
+  }
   return "TRANSACTIONAL";
 }
 

@@ -33,7 +33,9 @@ export interface DispatchSummary {
 export type NotificationEventType =
   | "ORDER_PLACED"
   | "ORDER_SHIPPED"
+  | "ORDER_OUT_FOR_DELIVERY"
   | "ORDER_DELIVERED"
+  | "CART_REMINDER"
   | "DEMO_BOOKED"
   | "PROGRAM_ENROLLED"
   | "SESSION_SCHEDULED"
@@ -96,6 +98,29 @@ export type NotificationEvent =
         orderItems: { title: string; quantity: number; image_url?: string }[];
         trackOrderUrl: string;
         trackingUrl: string;
+      };
+    }
+  | {
+      type: "ORDER_OUT_FOR_DELIVERY";
+      category?: NotificationCategory;
+      idempotencyKey?: string;
+      channels?: NotificationChannel[];
+      recipient: NotificationRecipient;
+      data: {
+        parentName: string;
+        orderId: string;
+      };
+    }
+  | {
+      type: "CART_REMINDER";
+      category?: NotificationCategory;
+      idempotencyKey?: string;
+      channels?: NotificationChannel[];
+      recipient: NotificationRecipient;
+      data: {
+        customerName: string;
+        orderId: string;
+        total?: string;
       };
     }
   | {

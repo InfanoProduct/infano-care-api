@@ -1487,7 +1487,8 @@ export class ShopService {
       [OrderStatus.PLACED]: [OrderStatus.PROCESSING, OrderStatus.ON_HOLD, OrderStatus.CANCELLED],
       [OrderStatus.PROCESSING]: [OrderStatus.SHIPPED, OrderStatus.ON_HOLD, OrderStatus.CANCELLED],
       [OrderStatus.ON_HOLD]: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
-      [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED, OrderStatus.CANCELLED],
+      [OrderStatus.SHIPPED]: [OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED, OrderStatus.CANCELLED],
+      [OrderStatus.OUT_FOR_DELIVERY]: [OrderStatus.DELIVERED, OrderStatus.CANCELLED],
       [OrderStatus.DELIVERED]: [],
       [OrderStatus.CANCELLED]: [],
     };
@@ -1532,6 +1533,8 @@ export class ShopService {
       if (updated.guestEmail || updated.guestPhone) {
         if (nextStatus === OrderStatus.SHIPPED) {
           this._sendShippedEmail(updated);
+        } else if (nextStatus === OrderStatus.OUT_FOR_DELIVERY) {
+          this._sendOutForDeliveryNotification(updated);
         } else if (nextStatus === OrderStatus.DELIVERED) {
           this._sendDeliveredEmail(updated);
         }
@@ -1840,6 +1843,27 @@ export class ShopService {
       });
     } catch (err: any) {
       logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Order Shipped notifications");
+    }
+  }
+
+  private static async _sendOutForDeliveryNotification(order: any) {
+    try {
+      await NotificationDispatcher.dispatch({
+        type: "ORDER_OUT_FOR_DELIVERY",
+        idempotencyKey: `order-out-for-delivery:${order.id}`,
+        recipient: {
+          userId: order.userId || undefined,
+          name: order.guestName || "Parent",
+          phone: order.guestPhone || null,
+          country: order.country || null,
+        },
+        data: {
+          parentName: order.guestName || "Parent",
+          orderId: order.id.slice(0, 8).toUpperCase(),
+        },
+      });
+    } catch (err: any) {
+      logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Out For Delivery notification");
     }
   }
 

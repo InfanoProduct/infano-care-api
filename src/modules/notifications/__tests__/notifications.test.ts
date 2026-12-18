@@ -269,3 +269,48 @@ test("Konnectly webhook verifies HMAC signature and processes status + opt-out",
 test("verifyUnsubscribeToken rejects tampered tokens", () => {
   assert.equal(verifyUnsubscribeToken("tampered.token"), null);
 });
+
+test("NotificationDispatcher routes ORDER_OUT_FOR_DELIVERY and CART_REMINDER to Konnectly /v1/events", async () => {
+  const prevKey = env.KONNECTLY_API_KEY;
+  env.KONNECTLY_API_KEY = "ok_test_key";
+
+  const prevFindLog = prisma.notificationDeliveryLog.findUnique;
+  const prevCreateLog = prisma.notificationDeliveryLog.create;
+  const prevUpdateLog = prisma.notificationDeliveryLog.update;
+  const originalFetch = globalThis.fetch;
+
+  const sentEvents: string[] = [];
+
+  (prisma.notificationDeliveryLog as any).findUnique = async () => null;
+  (prisma.notificationDeliveryLog as any).create = async () => ({ id: "log_new" });
+  (prisma.notificationDeliveryLog as any).update = async () => ({});
+  globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    sentEvents.push(body.event);
+    return new Response(JSON.stringify({ data: { id: "evt_ok", flows_started: 1 } }), { status: 200 });
+  }) as typeof fetch;
+
+  try {
+    await NotificationDispatcher.dispatch({
+      type: "ORDER_OUT_FOR_DELIVERY",
+      idempotencyKey: "test-ofd-1",
+      recipient: { name: "Asha", phone: "9876543210" },
+      data: { parentName: "Asha", orderId: "ORD001" },
+    });
+
+    await NotificationDispatcher.dispatch({
+      type: "CART_REMINDER",
+      idempotencyKey: "test-cart-1",
+      recipient: { name: "Asha", phone: "9876543210" },
+      data: { customerName: "Asha", orderId: "ORD002", total: "₹1099" },
+    });
+
+    assert.deepEqual(sentEvents, ["order.out_for_delivery", "cart.reminder"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+    env.KONNECTLY_API_KEY = prevKey;
+    (prisma.notificationDeliveryLog as any).findUnique = prevFindLog;
+    (prisma.notificationDeliveryLog as any).create = prevCreateLog;
+    (prisma.notificationDeliveryLog as any).update = prevUpdateLog;
+  }
+});
