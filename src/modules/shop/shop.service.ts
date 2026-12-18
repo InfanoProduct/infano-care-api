@@ -5,8 +5,7 @@ import crypto from "crypto";
 import { logger } from "../../config/logger.js";
 import { PaymentMethod, PaymentStatus, OrderStatus, CouponType, ProductFormat, ProductType } from "@prisma/client";
 import { normalizePhone } from "../../common/utils/phone.js";
-import { sendGigiBookOrderPlacedEmail, sendGigiBookOrderShippedEmail, sendGigiBookOrderDeliveredEmail } from "../../common/services/email.service.js";
-import { sendOrderConfirmationWhatsApp, sendOrderShippedWhatsApp, sendOrderDeliveredWhatsApp } from "../../common/services/whatsapp.service.js";
+import { NotificationDispatcher } from "../notifications/notifications.service.js";
 import { v4 as uuidv4 } from "uuid";
 import {
   CheckoutPaymentIntent,
@@ -612,7 +611,7 @@ export class ShopService {
     });
 
     const finalResult = result as any;
-    if (finalResult.paymentMethod === PaymentMethod.COD && finalResult.guestEmail) {
+    if (finalResult.paymentMethod === PaymentMethod.COD && (finalResult.guestEmail || finalResult.guestPhone)) {
       this._sendPlacedEmail(finalResult);
     }
 
@@ -764,7 +763,7 @@ export class ShopService {
       logger.error({ e, orderId: order.id }, '[COURSE_ENROLL] Failed to auto-enroll course');
     }
 
-    if (order.guestEmail) {
+    if (order.guestEmail || order.guestPhone) {
       this._sendPlacedEmail({ ...order, paymentStatus: PaymentStatus.COMPLETED });
     }
 
@@ -1321,8 +1320,8 @@ export class ShopService {
       });
     }
 
-    // Send confirmation email (non-blocking)
-    if (order.guestEmail) {
+    // Send confirmation notifications (non-blocking)
+    if (order.guestEmail || order.guestPhone) {
       this._sendPlacedEmail({ ...updatedOrder, paymentStatus: PaymentStatus.COMPLETED } as any);
     }
 
@@ -1488,7 +1487,8 @@ export class ShopService {
       [OrderStatus.PLACED]: [OrderStatus.PROCESSING, OrderStatus.ON_HOLD, OrderStatus.CANCELLED],
       [OrderStatus.PROCESSING]: [OrderStatus.SHIPPED, OrderStatus.ON_HOLD, OrderStatus.CANCELLED],
       [OrderStatus.ON_HOLD]: [OrderStatus.PROCESSING, OrderStatus.CANCELLED],
-      [OrderStatus.SHIPPED]: [OrderStatus.DELIVERED, OrderStatus.CANCELLED],
+      [OrderStatus.SHIPPED]: [OrderStatus.OUT_FOR_DELIVERY, OrderStatus.DELIVERED, OrderStatus.CANCELLED],
+      [OrderStatus.OUT_FOR_DELIVERY]: [OrderStatus.DELIVERED, OrderStatus.CANCELLED],
       [OrderStatus.DELIVERED]: [],
       [OrderStatus.CANCELLED]: [],
     };
@@ -1530,9 +1530,11 @@ export class ShopService {
         include: { items: { include: { product: true } } }
       });
 
-      if (updated.guestEmail) {
+      if (updated.guestEmail || updated.guestPhone) {
         if (nextStatus === OrderStatus.SHIPPED) {
           this._sendShippedEmail(updated);
+        } else if (nextStatus === OrderStatus.OUT_FOR_DELIVERY) {
+          this._sendOutForDeliveryNotification(updated);
         } else if (nextStatus === OrderStatus.DELIVERED) {
           this._sendDeliveredEmail(updated);
         }
@@ -1704,8 +1706,6 @@ export class ShopService {
 
   private static async _sendPlacedEmail(order: any) {
     try {
-      logger.info({ orderId: order.id, to: order.guestEmail }, "[EMAIL] Attempting to send Placed email");
-
       const orderDate = new Date(order.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
       const address = {
         name: order.guestName || "Customer",
@@ -1750,49 +1750,45 @@ export class ShopService {
         ? (order.paypalOrderId || order.paypalCaptureId ? "PayPal (Online)" : "Online Payment")
         : (order.paymentMethod || "Online Payment");
 
-      const res = await sendGigiBookOrderPlacedEmail(order.guestEmail || "", {
-        parent_name: order.guestName || "Parent",
-        order_id: order.id.slice(0, 8).toUpperCase(),
-        order_date: orderDate,
-        shipping_address: address,
-        payment_method: paymentMethodDisplay,
-        order_items: items,
-        subtotal: `${sym}${order.subtotal}`,
-        discount: discountAmountNum > 0 ? `${sym}${discountAmountNum}` : "",
-        has_discount: discountAmountNum > 0,
-        delivery_charge: deliveryChargeNum > 0 ? `${sym}${deliveryChargeNum}` : "Free",
-        has_delivery_charge: deliveryChargeNum > 0,
-        is_free_delivery: deliveryChargeNum === 0,
-        total: `${sym}${order.totalAmount}`,
-        track_order_url: "https://infano.care/store/track",
-        view_order_url: viewOrderUrl
-      });
+      const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Gigi Book").join(", ");
+      const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
 
-      logger.info({ orderId: order.id, messageId: res?.messageId }, "[EMAIL] Placed email sent successfully");
-    } catch (err: any) {
-      logger.error({ err, orderId: order.id }, "[EMAIL] Failed to send Placed email");
-    }
-
-    try {
-      if (order.guestPhone) {
-        const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Gigi Book").join(", ");
-        const fullAddress = `${order.shippingAddress}, ${order.city}, ${order.state} - ${order.pincode}`;
-        await sendOrderConfirmationWhatsApp(order.guestPhone, {
-          customerName: order.guestName || "Parent",
+      await NotificationDispatcher.dispatch({
+        type: "ORDER_PLACED",
+        idempotencyKey: `order-placed:${order.id}`,
+        recipient: {
+          userId: order.userId || undefined,
+          name: order.guestName || "Parent",
+          email: emailTo,
+          phone: order.guestPhone || null,
+          country: order.country || null,
+        },
+        data: {
+          parentName: order.guestName || "Parent",
           orderId: order.id.slice(0, 8).toUpperCase(),
+          orderDate,
+          shippingAddress: address,
+          paymentMethod: paymentMethodDisplay,
+          orderItems: items,
+          subtotal: `${sym}${order.subtotal}`,
+          discount: discountAmountNum > 0 ? `${sym}${discountAmountNum}` : "",
+          hasDiscount: discountAmountNum > 0,
+          deliveryCharge: deliveryChargeNum > 0 ? `${sym}${deliveryChargeNum}` : "Free",
+          hasDeliveryCharge: deliveryChargeNum > 0,
+          isFreeDelivery: deliveryChargeNum === 0,
+          total: `${sym}${order.totalAmount}`,
+          trackOrderUrl: "https://infano.care/store/track",
+          viewOrderUrl,
           bookTitle,
-          address: fullAddress,
-        });
-      }
-    } catch (wErr: any) {
-      logger.error({ err: wErr, orderId: order.id }, "[WHATSAPP] Failed to send Order Confirmation WhatsApp notification");
+        },
+      });
+    } catch (err: any) {
+      logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Order Placed notifications");
     }
   }
 
   private static async _sendShippedEmail(order: any) {
     try {
-      logger.info({ orderId: order.id, to: order.guestEmail }, "[EMAIL] Attempting to send Shipped email");
-
       const address = {
         name: order.guestName || "Customer",
         full_address: `${order.shippingAddress}, ${order.city}, ${order.state} - ${order.pincode}`
@@ -1815,56 +1811,64 @@ export class ShopService {
       const courierName = "Delhivery";
       const deliveryDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
-      // Use real AWB if available; otherwise fall back to order number display
       const awb = order.awbNumber?.trim();
       const displayTrackingId = awb || order.id.slice(0, 8).toUpperCase();
       const trackingUrl = awb
         ? `https://www.delhivery.com/track-v2/package/${awb}`
         : "https://infano.care/login";
-      const trackOrderUrl = awb
-        ? `https://www.delhivery.com/track-v2/package/${awb}`
-        : "https://infano.care/login";
+      const trackOrderUrl = trackingUrl;
+      const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
 
-      const res = await sendGigiBookOrderShippedEmail(order.guestEmail || "", {
-        parent_name: order.guestName || "Parent",
-        order_id: order.id.slice(0, 8).toUpperCase(),
-        courier_name: courierName,
-        tracking_id: displayTrackingId,
-        delivery_date: deliveryDate,
-        shipping_address: address,
-        order_items: items,
-        track_order_url: trackOrderUrl,
-        tracking_url: trackingUrl
-      });
-
-      logger.info({ orderId: order.id, messageId: res?.messageId }, "[EMAIL] Shipped email sent successfully");
-    } catch (err: any) {
-      logger.error({ err, orderId: order.id }, "[EMAIL] Failed to send Shipped email");
-    }
-
-    try {
-      if (order.guestPhone) {
-        const awb = order.awbNumber?.trim();
-        const trackingUrl = awb
-          ? `https://www.delhivery.com/track-v2/package/${awb}`
-          : "https://infano.care/login";
-        const estDeliveryDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
-        await sendOrderShippedWhatsApp(order.guestPhone, {
-          customerName: order.guestName || "Parent",
+      await NotificationDispatcher.dispatch({
+        type: "ORDER_SHIPPED",
+        idempotencyKey: `order-shipped:${order.id}`,
+        recipient: {
+          userId: order.userId || undefined,
+          name: order.guestName || "Parent",
+          email: emailTo,
+          phone: order.guestPhone || null,
+          country: order.country || null,
+        },
+        data: {
+          parentName: order.guestName || "Parent",
           orderId: order.id.slice(0, 8).toUpperCase(),
-          trackUrl: trackingUrl,
-          deliveryDate: estDeliveryDate,
-        });
-      }
-    } catch (wErr: any) {
-      logger.error({ err: wErr, orderId: order.id }, "[WHATSAPP] Failed to send Shipped WhatsApp notification");
+          courierName,
+          trackingId: displayTrackingId,
+          deliveryDate,
+          shippingAddress: address,
+          orderItems: items,
+          trackOrderUrl,
+          trackingUrl,
+        },
+      });
+    } catch (err: any) {
+      logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Order Shipped notifications");
+    }
+  }
+
+  private static async _sendOutForDeliveryNotification(order: any) {
+    try {
+      await NotificationDispatcher.dispatch({
+        type: "ORDER_OUT_FOR_DELIVERY",
+        idempotencyKey: `order-out-for-delivery:${order.id}`,
+        recipient: {
+          userId: order.userId || undefined,
+          name: order.guestName || "Parent",
+          phone: order.guestPhone || null,
+          country: order.country || null,
+        },
+        data: {
+          parentName: order.guestName || "Parent",
+          orderId: order.id.slice(0, 8).toUpperCase(),
+        },
+      });
+    } catch (err: any) {
+      logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Out For Delivery notification");
     }
   }
 
   private static async _sendDeliveredEmail(order: any) {
     try {
-      logger.info({ orderId: order.id, to: order.guestEmail }, "[EMAIL] Attempting to send Delivered email");
-
       const items = (order.items || []).map((i: any) => {
         let imageUrl = i.product?.imageUrl || "";
         if (!imageUrl) {
@@ -1880,31 +1884,29 @@ export class ShopService {
       });
 
       const deliveryDate = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+      const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
 
-      const res = await sendGigiBookOrderDeliveredEmail(order.guestEmail || "", {
-        parent_name: order.guestName || "Parent",
-        order_id: order.id.slice(0, 8).toUpperCase(),
-        delivery_date: deliveryDate,
-        order_items: items,
-        view_order_url: "https://infano.care/store/track",
-        explore_url: "https://infano.care/explore"
-      });
-
-      logger.info({ orderId: order.id, messageId: res?.messageId }, "[EMAIL] Delivered email sent successfully");
-    } catch (err: any) {
-      logger.error({ err, orderId: order.id }, "[EMAIL] Failed to send Delivered email");
-    }
-
-    try {
-      if (order.guestPhone) {
-        await sendOrderDeliveredWhatsApp(order.guestPhone, {
-          customerName: order.guestName || "Parent",
+      await NotificationDispatcher.dispatch({
+        type: "ORDER_DELIVERED",
+        idempotencyKey: `order-delivered:${order.id}`,
+        recipient: {
+          userId: order.userId || undefined,
+          name: order.guestName || "Parent",
+          email: emailTo,
+          phone: order.guestPhone || null,
+          country: order.country || null,
+        },
+        data: {
+          parentName: order.guestName || "Parent",
           orderId: order.id.slice(0, 8).toUpperCase(),
-          feedbackUrl: "https://infano.care/store/track",
-        });
-      }
-    } catch (wErr: any) {
-      logger.error({ err: wErr, orderId: order.id }, "[WHATSAPP] Failed to send Delivered WhatsApp notification");
+          deliveryDate,
+          orderItems: items,
+          viewOrderUrl: "https://infano.care/store/track",
+          exploreUrl: "https://infano.care/explore",
+        },
+      });
+    } catch (err: any) {
+      logger.error({ err, orderId: order.id }, "[NOTIF] Failed to dispatch Order Delivered notifications");
     }
   }
 

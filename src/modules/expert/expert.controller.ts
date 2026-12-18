@@ -2,7 +2,6 @@ import { Request, Response } from "express";
 import { ExpertService } from "./expert.service.js";
 import { prisma } from "../../db/client.js";
 import { redis } from "../../db/redis.js";
-import { sendEmail } from "../../common/services/email.service.js";
 import crypto from "crypto";
 import bcrypt from "bcryptjs";
 

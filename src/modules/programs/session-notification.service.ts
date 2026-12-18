@@ -1,7 +1,7 @@
 import { prisma } from "../../db/client.js";
 import { logger } from "../../config/logger.js";
 import { FirebaseService } from "../../common/services/firebase.service.js";
-import { sendProgramSessionEmail, sendProgramEnrolledEmail } from "../../common/services/email.service.js";
+import { NotificationDispatcher } from "../notifications/notifications.service.js";
 import { ProgramsService } from "./programs.service.js";
 
 function formatSessionDateTime(date: Date) {
@@ -42,6 +42,7 @@ export class SessionNotificationService {
               id: true,
               username: true,
               email: true,
+              phone: true,
               fcmToken: true,
               profile: {
                 select: {
@@ -138,6 +139,7 @@ export class SessionNotificationService {
         userId?: string;
         name: string;
         email?: string | null;
+        phone?: string | null;
         fcmToken?: string | null;
         isParent?: boolean;
         studentName?: string;
@@ -155,6 +157,7 @@ export class SessionNotificationService {
               userId: enr.user.id,
               name: studentName,
               email: enr.user.email,
+              phone: enr.user.phone,
               fcmToken: enr.user.fcmToken,
               isParent: false
             });
@@ -176,7 +179,7 @@ export class SessionNotificationService {
               },
               include: {
                 parent: {
-                  select: { id: true, email: true, fcmToken: true, profile: { select: { displayName: true } } }
+                  select: { id: true, email: true, phone: true, fcmToken: true, profile: { select: { displayName: true } } }
                 }
               }
             });
@@ -187,6 +190,7 @@ export class SessionNotificationService {
                   userId: link.parent.id,
                   name: link.parent.profile?.displayName || "Parent",
                   email: link.parent.email,
+                  phone: link.parent.phone,
                   fcmToken: link.parent.fcmToken,
                   isParent: true,
                   studentName
@@ -208,6 +212,7 @@ export class SessionNotificationService {
           userId: session.user.id,
           name: studentName,
           email: session.user.email,
+          phone: session.user.phone,
           fcmToken: session.user.fcmToken,
           isParent: false
         });
@@ -232,10 +237,10 @@ export class SessionNotificationService {
           },
           include: {
             parent: {
-              select: { id: true, email: true, fcmToken: true, profile: { select: { displayName: true } } }
+              select: { id: true, email: true, phone: true, fcmToken: true, profile: { select: { displayName: true } } }
             },
             teen: {
-              select: { id: true, email: true, fcmToken: true, profile: { select: { displayName: true } } }
+              select: { id: true, email: true, phone: true, fcmToken: true, profile: { select: { displayName: true } } }
             }
           }
         });
@@ -247,6 +252,7 @@ export class SessionNotificationService {
               userId: partnerUser.id,
               name: partnerUser.profile?.displayName || "Family Member",
               email: partnerUser.email,
+              phone: partnerUser.phone,
               fcmToken: partnerUser.fcmToken,
               isParent: true,
               studentName
@@ -324,23 +330,31 @@ export class SessionNotificationService {
           }
         }
 
-        // C. Email Notification
-        if (target.email) {
+        // C. Email & WhatsApp Notification
+        if (target.email || target.phone) {
           try {
-            await sendProgramSessionEmail(target.email, {
-              recipient_name: target.name,
-              program_title: programTitle,
-              session_title: sessionTitle,
-              batch_name: batchName,
-              formatted_date: formattedDate,
-              formatted_time: formattedTime,
-              expert_name: expertName,
-              meet_link: meetLink || undefined,
-              is_rescheduled: isRescheduled
+            await NotificationDispatcher.dispatch({
+              type: isRescheduled ? "SESSION_RESCHEDULED" : "SESSION_SCHEDULED",
+              idempotencyKey: `session-${eventType}:${session.id}:${target.userId || target.email || target.phone}:${session.scheduledAt.toISOString()}`,
+              recipient: {
+                userId: target.userId,
+                name: target.name,
+                email: target.email,
+                phone: target.phone,
+              },
+              data: {
+                recipientName: target.name,
+                programTitle,
+                sessionTitle,
+                batchName,
+                formattedDate,
+                formattedTime,
+                expertName,
+                meetLink: meetLink || undefined,
+              },
             });
-            logger.info({ email: target.email, sessionId: session.id }, "Session email notification dispatched successfully");
-          } catch (emailErr) {
-            logger.error({ emailErr, email: target.email }, "Failed to send session email notification");
+          } catch (notifErr) {
+            logger.error({ notifErr, email: target.email, phone: target.phone }, "Failed to send session Email/WhatsApp notification");
           }
         }
       }
@@ -398,23 +412,31 @@ export class SessionNotificationService {
           }
         }
 
-        // Expert Email Notification
-        if (session.expert.email) {
+        // Expert Email & WhatsApp Notification
+        if (session.expert.email || session.expert.phone) {
           try {
-            await sendProgramSessionEmail(session.expert.email, {
-              recipient_name: expertName,
-              program_title: programTitle,
-              session_title: sessionTitle,
-              batch_name: batchName,
-              formatted_date: formattedDate,
-              formatted_time: formattedTime,
-              expert_name: "You",
-              meet_link: meetLink || undefined,
-              is_rescheduled: isRescheduled
+            await NotificationDispatcher.dispatch({
+              type: isRescheduled ? "SESSION_RESCHEDULED" : "SESSION_SCHEDULED",
+              idempotencyKey: `session-${eventType}:${session.id}:expert:${session.expertId}:${session.scheduledAt.toISOString()}`,
+              recipient: {
+                userId: session.expertId,
+                name: expertName,
+                email: session.expert.email,
+                phone: session.expert.phone,
+              },
+              data: {
+                recipientName: expertName,
+                programTitle,
+                sessionTitle,
+                batchName,
+                formattedDate,
+                formattedTime,
+                expertName: "You",
+                meetLink: meetLink || undefined,
+              },
             });
-            logger.info({ email: session.expert.email, sessionId: session.id }, "Session email dispatched to expert mentor");
-          } catch (emailErr) {
-            logger.error({ emailErr, email: session.expert.email }, "Failed to send session email to expert");
+          } catch (notifErr) {
+            logger.error({ notifErr, email: session.expert.email }, "Failed to send session notification to expert");
           }
         }
       }
@@ -469,6 +491,7 @@ export class SessionNotificationService {
         userId?: string;
         name: string;
         email?: string | null;
+        phone?: string | null;
         fcmToken?: string | null;
         isParent?: boolean;
       }
@@ -480,6 +503,7 @@ export class SessionNotificationService {
           userId: enrollment.user.id,
           name: studentName,
           email: enrollment.user.email,
+          phone: enrollment.user.phone,
           fcmToken: enrollment.user.fcmToken,
           isParent: false
         });
@@ -500,7 +524,7 @@ export class SessionNotificationService {
           },
           include: {
             parent: {
-              select: { id: true, email: true, fcmToken: true, profile: { select: { displayName: true } } }
+              select: { id: true, email: true, phone: true, fcmToken: true, profile: { select: { displayName: true } } }
             }
           }
         });
@@ -511,6 +535,7 @@ export class SessionNotificationService {
               userId: link.parent.id,
               name: link.parent.profile?.displayName || "Parent",
               email: link.parent.email,
+              phone: link.parent.phone,
               fcmToken: link.parent.fcmToken,
               isParent: true
             });
@@ -583,19 +608,28 @@ export class SessionNotificationService {
           }
         }
 
-        // C. Welcome Email
-        if (target.email) {
+        // C. Welcome Email & WhatsApp
+        if (target.email || target.phone) {
           try {
-            await sendProgramEnrolledEmail(target.email, {
-              recipient_name: target.name,
-              program_title: programTitle,
-              program_tagline: programTagline || undefined,
-              duration: duration || undefined,
-              batch_name: batchName || undefined
+            await NotificationDispatcher.dispatch({
+              type: "PROGRAM_ENROLLED",
+              idempotencyKey: `program-enrolled:${enrollment.id}:${target.userId || target.email || target.phone}`,
+              recipient: {
+                userId: target.userId,
+                name: target.name,
+                email: target.email,
+                phone: target.phone,
+              },
+              data: {
+                recipientName: target.name,
+                programTitle,
+                programTagline: programTagline || undefined,
+                duration: duration || undefined,
+                batchName: batchName || undefined,
+              },
             });
-            logger.info({ email: target.email, enrollmentId: enrollment.id }, "Program enrollment email dispatched");
-          } catch (emailErr) {
-            logger.error({ emailErr, email: target.email }, "Failed to send program enrollment email");
+          } catch (notifErr) {
+            logger.error({ notifErr, email: target.email }, "Failed to send program enrollment notification");
           }
         }
       }

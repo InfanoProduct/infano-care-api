@@ -3,7 +3,7 @@ import jwt from "jsonwebtoken";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { logger } from "../../config/logger.js";
-import { sendEmail } from "../../common/services/email.service.js";
+import { NotificationDispatcher } from "../notifications/notifications.service.js";
 
 import type { Request } from "express";
 
@@ -71,49 +71,18 @@ export class ConsentService {
     const privacyUrl    = `${appBaseUrl}/privacy`;
     const displayName   = user.profile?.displayName ?? "your daughter";
 
-    const html = `
-      <div style="font-family: 'Helvetica Neue', sans-serif; max-width: 600px; margin: 0 auto; border-radius: 12px; overflow: hidden; border: 1px solid #f0e6ff;">
-        <div style="background: linear-gradient(135deg, #4a1e7f, #ec4899); padding: 32px; text-align: center;">
-          <h1 style="color: white; margin: 0; font-size: 24px;">Infano.Care 🌸</h1>
-          <p style="color: rgba(255,255,255,0.85); margin: 8px 0 0;">Your safe space to bloom</p>
-        </div>
-        <div style="padding: 32px; background: white;">
-          <h2 style="color: #1e1b4b;">Hi there! 👋</h2>
-          <p style="color: #4b5563; line-height: 1.7;">
-            <strong>${displayName}</strong> wants to join <strong>Infano.Care</strong> — 
-            a safe, COPPA-compliant platform designed for young girls to learn about their bodies, 
-            track their health, and build confidence in a supportive community.
-          </p>
-          <h3 style="color: #4a1e7f;">What Infano.Care does:</h3>
-          <ul style="color: #4b5563; line-height: 1.8;">
-            <li>📚 Age-appropriate health education (body, puberty, wellbeing)</li>
-            <li>📅 Period tracker with gentle predictions</li>
-            <li>💜 Supportive community and guided journeys</li>
-            <li>🔒 No ads. No data sold. Privacy first.</li>
-          </ul>
-          <p style="color: #4b5563; line-height: 1.7;">
-            Because ${displayName} is under 13, we need your approval before she can access any content. 
-            This link is valid for <strong>7 days</strong>.
-          </p>
-          <div style="text-align: center; margin: 32px 0;">
-            <a href="${approvalUrl}" style="background: linear-gradient(135deg, #4a1e7f, #ec4899); color: white; padding: 14px 32px; border-radius: 50px; text-decoration: none; font-weight: bold; font-size: 16px; display: inline-block;">
-              ✅ Approve ${displayName}'s Account
-            </a>
-          </div>
-          <p style="color: #9ca3af; font-size: 13px;">
-            <a href="${privacyUrl}" style="color: #4a1e7f;">Read our full Privacy Policy</a> · 
-            This email was sent because someone entered this email as a parent/guardian. 
-            If you did not request this, please ignore.
-          </p>
-        </div>
-      </div>
-    `;
-
-    await sendEmail(
-      parentEmail,
-      `[Infano.Care] ${displayName} wants to join — quick approval needed`,
-      html
-    );
+    await NotificationDispatcher.dispatch({
+      type: "CONSENT_REQUEST",
+      recipient: {
+        userId,
+        email: parentEmail,
+      },
+      data: {
+        displayName,
+        approvalUrl,
+        privacyUrl,
+      },
+    });
     logger.info({ parentEmail, userId }, "Consent email sent successfully");
   }
 
