@@ -1238,13 +1238,12 @@ export class ParentService {
             gte: new Date(),
             lte: new Date(Date.now() + 24 * 60 * 60 * 1000) // within next 24 hours
           }
-        },
-        include: { program: true }
+        }
       });
       for (const session of sessions) {
         const durationMs = session.scheduledAt.getTime() - Date.now();
         const hoursLeft = Math.ceil(durationMs / (60 * 60 * 1000));
-        const programTitle = session.program?.title ? session.program.title.toLowerCase() : "expert session";
+        const programTitle = "expert session";
         
         let alertBody = "";
         if (session.userId === userId) {

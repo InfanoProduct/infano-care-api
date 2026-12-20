@@ -1857,9 +1857,6 @@ export class AdminService {
             username: true,
             profile: { select: { displayName: true, specialisation: true, consultationPrice: true } }
           }
-        },
-        program: {
-          select: { id: true, title: true }
         }
       },
       orderBy: { scheduledAt: "desc" }
