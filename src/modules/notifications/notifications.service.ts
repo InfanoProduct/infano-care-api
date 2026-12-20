@@ -357,8 +357,6 @@ function getEmailTemplateName(type: NotificationEventType): string {
       return "order-delivered";
     case "DEMO_BOOKED":
       return "demo-session-booked";
-    case "PROGRAM_ENROLLED":
-      return "program-enrolled";
     case "SESSION_SCHEDULED":
     case "SESSION_RESCHEDULED":
       return "session-scheduled";

@@ -627,22 +627,6 @@ export class ShopService {
       include: { items: { include: { product: true } } }
     });
     if (!order) {
-      // Check if it's a demo session booking
-      const demo = await prisma.demoSession.findUnique({
-        where: { razorpayOrderId }
-      });
-      if (demo) {
-        if (demo.paymentStatus === PaymentStatus.COMPLETED) {
-          return demo;
-        }
-        const { ProgramsService } = await import("../programs/programs.service.js");
-        const result = await ProgramsService.verifyDemoPayment({
-          razorpayOrderId,
-          razorpayPaymentId,
-          razorpaySignature
-        });
-        return result.demo;
-      }
       return null;
     }
 
@@ -768,50 +752,6 @@ export class ShopService {
 
     if (order.guestEmail || order.guestPhone) {
       this._sendPlacedEmail({ ...order, paymentStatus: PaymentStatus.COMPLETED });
-    }
-
-    // 2. Automatically create program enrollment if ordered item is a program
-    if (userId) {
-      for (const item of order.items) {
-        const prod = (item as any).product as any;
-        if (!prod) continue;
-        const isProg = prod.id.endsWith("-private") || prod.id.endsWith("-group");
-        if (isProg) {
-          const programTitle = prod.id.split("-")[0].toUpperCase();
-          const program = await prisma.program.findFirst({
-            where: { title: { equals: programTitle, mode: "insensitive" } }
-          });
-          if (program) {
-            // Check if already enrolled
-            const existingEnrollment = await prisma.programEnrollment.findUnique({
-              where: {
-                userId_programId: {
-                  userId,
-                  programId: program.id
-                }
-              }
-            });
-            if (!existingEnrollment) {
-              const newEnrollment = await prisma.programEnrollment.create({
-                data: {
-                  userId,
-                  programId: program.id,
-                  pricePaid: item.price,
-                  status: "ACTIVE",
-                  guestName: order.guestName,
-                  guestEmail: order.guestEmail,
-                }
-              });
-
-              import("../programs/session-notification.service.js").then(({ SessionNotificationService }) => {
-                SessionNotificationService.notifyProgramEnrollment(newEnrollment.id).catch(err => {
-                  logger.error({ err, enrollmentId: newEnrollment.id }, "Failed to dispatch program enrollment notification for shop order");
-                });
-              });
-            }
-          }
-        }
-      }
     }
 
     return updatedOrder;
