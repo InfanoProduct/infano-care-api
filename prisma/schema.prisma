@@ -55,14 +55,12 @@ model User {
   cycleLogs                 CycleLog[]
   cycleProfile              CycleProfile?
   cycleRecords              CycleRecord[]
-  demoSessions              DemoSession[]
   escalations               EscalationEvent[]
   calendarSettings          ExpertCalendarSettings?
   expertChats               ExpertChatSession[]      @relation("ExpertSessions")
   expertSessions            ExpertChatSession[]      @relation("UserSessions")
   expertScheduledSessions   ExpertSessionSchedule[]  @relation("ExpertScheduledSessions")
   scheduledSessions         ExpertSessionSchedule[]  @relation("UserScheduledSessions")
-  expertBatches             ProgramBatch[]           @relation("ExpertProgramBatches")
   journalEntries            JournalEntry[]
   journalStreak             JournalStreak?
   notificationHistory       NotificationHistory[]
@@ -75,7 +73,6 @@ model User {
   personalization           PersonalizationProfile?
   pointsLedger              PointsLedger[]
   profile                   Profile?
-  programEnrollments        ProgramEnrollment[]
   managedSchools            School[]                 @relation("SchoolOpsManager")
   facilitatedSchoolSessions SchoolSession[]          @relation("FacilitatorSchoolSessions")
   sosIncidents              SosIncident[]
@@ -523,26 +520,19 @@ model ExpertSessionSchedule {
   id                String        @id @default(uuid())
   userId            String?
   expertId          String
-  batchId           String?
   meetLink          String?
   scheduledAt       DateTime
   status            String        @default("SCHEDULED")
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
-  programId         String?
   sessionNumber     Int?
   razorpayPaymentId String?
   razorpayOrderId   String?
   amount            Float?
   expert            User          @relation("ExpertScheduledSessions", fields: [expertId], references: [id], onDelete: Cascade)
-  program           Program?      @relation(fields: [programId], references: [id])
   user              User?         @relation("UserScheduledSessions", fields: [userId], references: [id], onDelete: Cascade)
-  batch             ProgramBatch? @relation(fields: [batchId], references: [id], onDelete: Cascade)
 
   @@index([userId, status])
-  @@index([batchId])
-  @@index([status, programId, scheduledAt])
-  @@index([programId, createdAt(sort: Desc)])
 }
 
 model ChatSession {
@@ -953,107 +943,6 @@ model NewsletterSubscription {
   role      String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-}
-
-model Program {
-  id             String                  @id @default(uuid())
-  title          String                  @unique
-  tagline        String
-  description    String?                 @default("")
-  classRange     String?
-  minClass       Int?
-  maxClass       Int?
-  duration       String
-  topics         String[]
-  isActive       Boolean                 @default(true)
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
-  curriculum     Json?                   @default("[]")
-  consultations  Json?                   @default("[]")
-  thumbnailUrl   String?
-  enrolledCount  Int                     @default(1200)
-  features       String[]                @default([])
-  price          Float                   @default(0)
-  expertSessions ExpertSessionSchedule[]
-  enrollments    ProgramEnrollment[]
-  batches        ProgramBatch[]
-
-  @@index([createdAt])
-}
-
-model ProgramBatch {
-  id             String                  @id @default(uuid())
-  programId      String
-  name           String
-  description    String?                 @default("")
-  maxCapacity    Int                     @default(20)
-  startDate      DateTime?
-  endDate        DateTime?
-  status         String                  @default("UPCOMING")
-  expertId       String?
-  createdAt      DateTime                @default(now())
-  updatedAt      DateTime                @updatedAt
-  expert         User?                   @relation("ExpertProgramBatches", fields: [expertId], references: [id], onDelete: SetNull)
-  program        Program                 @relation(fields: [programId], references: [id], onDelete: Cascade)
-  enrollments    ProgramEnrollment[]
-  expertSessions ExpertSessionSchedule[]
-
-  @@index([programId])
-}
-
-model ProgramEnrollment {
-  id         String        @id @default(uuid())
-  userId     String
-  programId  String
-  batchId    String?
-  status     String        @default("ACTIVE")
-  pricePaid  Float
-  createdAt  DateTime      @default(now())
-  updatedAt  DateTime      @updatedAt
-  guestEmail String?
-  guestName  String?
-  batch      ProgramBatch? @relation(fields: [batchId], references: [id], onDelete: SetNull)
-  program    Program       @relation(fields: [programId], references: [id], onDelete: Cascade)
-  user       User          @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  @@unique([userId, programId])
-  @@index([batchId])
-  @@index([createdAt])
-}
-
-model DemoSession {
-  id                String        @id @default(uuid())
-  parentName        String
-  phone             String
-  email             String?
-  classRange        String
-  confidence        String
-  interests         String[]
-  hasMentor         String
-  challenges        String[]
-  learningPref      String
-  parentInvolvement String
-  suggestedPrograms String[]
-  slotDate          String?
-  slotTime          String?
-  status            String        @default("PENDING")
-  amount            Float         @default(9)
-  currency          String        @default("INR")
-  paymentStatus     PaymentStatus @default(PENDING)
-  paymentMethod     PaymentMethod @default(ONLINE)
-  razorpayOrderId   String?       @unique
-  razorpayPaymentId String?
-  razorpaySignature String?
-  userId            String?
-  createdAt         DateTime      @default(now())
-  updatedAt         DateTime      @updatedAt
-  comment           String?       @default("")
-  isReadyToEnroll   Boolean       @default(false)
-  meetLink          String?
-  user              User?         @relation(fields: [userId], references: [id])
-
-  @@index([userId])
-  @@index([phone])
 }
 
 model ParentLink {

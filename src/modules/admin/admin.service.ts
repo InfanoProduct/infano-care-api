@@ -65,14 +65,14 @@ export class AdminService {
     const trendUsersPromise = (startDate && endDate)
       ? prisma.user.findMany({
           where: {
-            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
+            role: { in: ["TEEN", "PARENT", "GUARDIAN"] },
             createdAt: { gte: startDate, lte: endDate }
           },
           select: { createdAt: true }
         })
       : prisma.user.findMany({
           where: {
-            role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] },
+            role: { in: ["TEEN", "PARENT", "GUARDIAN"] },
             createdAt: { gte: sixMonthsAgo }
           },
           select: { createdAt: true }
@@ -102,33 +102,52 @@ export class AdminService {
         totalJourneys,
         totalEpisodes,
         totalEnquiries,
-        learningPrograms,
         books,
         blogs,
         schools,
         orders
       ],
-      [bookRevenueResult, programRevenueResult, expertRevenueResult],
-      [recentOrders, recentSchools, recentBookings, recentPrograms],
+      [bookRevenueResult, expertRevenueResult],
+      [recentOrders, recentSchools, recentBookings],
       [
         currMembers, prevMembers,
         currSchools, prevSchools,
-        currPrograms, prevPrograms,
         currJourneys, prevJourneys,
         currBooks, prevBooks,
         currOrders, prevOrders,
         currRevResult, prevRevResult
       ],
-      [trendUsers, trendOrders]
+      [trendUsers, trendOrders],
+      [
+        orderStatusGroups,
+        orderPaymentMethodGroups,
+        activeOrderFinancials,
+        cancelledOrderFinancials,
+        refundedRequestsAgg
+      ],
+      [
+        parentCount,
+        teenCount,
+        learnerProfilesCount,
+        activeUsersCount
+      ],
+      [
+        supportOpenCount,
+        supportInProgressCount,
+        supportWaitingCount,
+        supportUrgentCount,
+        supportRefundsCount,
+        supportEnquiriesCount,
+        recentOpenTickets
+      ]
     ] = await Promise.all([
       // Group 1: Module Counts (Overall Lifetime Totals)
       Promise.all([
-        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] } } }),
-        prisma.expertSessionSchedule.count({ where: { status: "SCHEDULED", programId: null } }),
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] } } }),
+        prisma.expertSessionSchedule.count({ where: { status: "SCHEDULED" } }),
         prisma.courseChapter.count(),
         prisma.courseLesson.count(),
         prisma.enquiry.count(),
-        prisma.program.count(),
         prisma.product.count(),
         prisma.blogPost.count({ where: { isDeleted: false } }),
         prisma.school.count(),
@@ -141,13 +160,9 @@ export class AdminService {
           _sum: { totalAmount: true },
           where: { orderStatus: { not: "CANCELLED" }, ...(dateFilter ? { createdAt: dateFilter } : {}) }
         }),
-        prisma.programEnrollment.aggregate({
-          _sum: { pricePaid: true },
-          where: dateFilter ? { createdAt: dateFilter } : {}
-        }),
         prisma.expertSessionSchedule.aggregate({
           _sum: { amount: true },
-          where: { status: { not: "CANCELLED" }, programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) }
+          where: { status: { not: "CANCELLED" }, ...(dateFilter ? { scheduledAt: dateFilter } : {}) }
         })
       ]),
 
@@ -175,7 +190,7 @@ export class AdminService {
         }),
         prisma.expertSessionSchedule.findMany({
           take: 5,
-          where: { programId: null, ...(dateFilter ? { scheduledAt: dateFilter } : {}) },
+          where: dateFilter ? { scheduledAt: dateFilter } : {},
           orderBy: { createdAt: "desc" },
           include: {
             user: {
@@ -185,29 +200,15 @@ export class AdminService {
               select: { profile: { select: { displayName: true } }, username: true }
             }
           }
-        }),
-        prisma.program.findMany({
-          take: 5,
-          orderBy: { createdAt: "desc" },
-          where: dateFilter ? { createdAt: dateFilter } : {},
-          include: {
-            enrollments: {
-              select: {
-                pricePaid: true
-              }
-            }
-          }
         })
       ]),
 
       // Group 4: Dynamic Growth Percentages
       Promise.all([
-        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: currentStart, lte: currentEnd } } }),
-        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN", "PEER"] }, createdAt: { gte: previousStart, lt: currentStart } } }),
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, createdAt: { gte: currentStart, lte: currentEnd } } }),
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.school.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
         prisma.school.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
-        prisma.program.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
-        prisma.program.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.courseChapter.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
         prisma.courseChapter.count({ where: { createdAt: { gte: previousStart, lt: currentStart } } }),
         prisma.product.count({ where: { createdAt: { gte: currentStart, lte: currentEnd } } }),
@@ -225,17 +226,107 @@ export class AdminService {
       ]),
 
       // Group 5: Trends Data
-      Promise.all([trendUsersPromise, trendOrdersPromise])
+      Promise.all([trendUsersPromise, trendOrdersPromise]),
+
+      // Group 6: Order Status, Payment Method & P&L Aggregates
+      Promise.all([
+        prisma.order.groupBy({
+          by: ["orderStatus"],
+          where: dateFilter ? { createdAt: dateFilter } : {},
+          _count: { _all: true }
+        }),
+        prisma.order.groupBy({
+          by: ["paymentMethod"],
+          where: { orderStatus: { not: "CANCELLED" }, ...(dateFilter ? { createdAt: dateFilter } : {}) },
+          _count: { _all: true },
+          _sum: { totalAmount: true }
+        }),
+        prisma.order.aggregate({
+          where: { orderStatus: { not: "CANCELLED" }, ...(dateFilter ? { createdAt: dateFilter } : {}) },
+          _count: { _all: true },
+          _sum: {
+            subtotal: true,
+            discountAmount: true,
+            gstAmount: true,
+            deliveryCharge: true,
+            totalAmount: true
+          }
+        }),
+        prisma.order.aggregate({
+          where: { orderStatus: "CANCELLED", ...(dateFilter ? { createdAt: dateFilter } : {}) },
+          _count: { _all: true },
+          _sum: { totalAmount: true }
+        }),
+        prisma.orderRefundRequest.aggregate({
+          where: {
+            status: { in: ["APPROVED", "REFUNDED", "COMPLETED", "REQUESTED"] },
+            ...(dateFilter ? { createdAt: dateFilter } : {})
+          },
+          _count: { _all: true },
+          _sum: { amount: true }
+        })
+      ]),
+
+      // Group 7: User Breakdown
+      Promise.all([
+        prisma.user.count({ where: { role: { in: ["PARENT", "GUARDIAN"] } } }),
+        prisma.user.count({ where: { role: "TEEN" } }),
+        prisma.learnerProfile.count(),
+        prisma.user.count({ where: { role: { in: ["TEEN", "PARENT", "GUARDIAN"] }, accountStatus: { in: ["ACTIVE", "ACTIVE_MINOR"] } } })
+      ]),
+
+      // Group 8: Support Desk Summary (always live open queue)
+      Promise.all([
+        prisma.supportTicket.count({ where: { status: "OPEN" } }),
+        prisma.supportTicket.count({ where: { status: "IN_PROGRESS" } }),
+        prisma.supportTicket.count({ where: { status: "WAITING_ON_CUSTOMER" } }),
+        prisma.supportTicket.count({
+          where: {
+            status: { in: ["OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER"] },
+            priority: { in: ["URGENT", "HIGH"] }
+          }
+        }),
+        prisma.supportTicket.count({
+          where: {
+            status: { in: ["OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER"] },
+            source: "REFUND_REQUEST"
+          }
+        }),
+        prisma.supportTicket.count({
+          where: {
+            status: { in: ["OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER"] },
+            source: "LANDING_ENQUIRY"
+          }
+        }),
+        prisma.supportTicket.findMany({
+          where: {
+            status: { in: ["OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER"] }
+          },
+          take: 5,
+          orderBy: [{ createdAt: "desc" }],
+          select: {
+            id: true,
+            ticketCode: true,
+            subject: true,
+            source: true,
+            status: true,
+            priority: true,
+            customerName: true,
+            customerEmail: true,
+            orderCode: true,
+            createdAt: true,
+            slaDueAt: true
+          }
+        })
+      ])
     ]);
 
     const bookRevenue = bookRevenueResult._sum.totalAmount || 0;
-    const programRevenue = programRevenueResult._sum.pricePaid || 0;
     const expertRevenue = expertRevenueResult._sum.amount || 0;
-    const totalRevenue = bookRevenue + programRevenue + expertRevenue;
+    const totalRevenue = bookRevenue + expertRevenue;
 
     const memberGrowth = calculateGrowth(currMembers, prevMembers);
     const schoolGrowth = calculateGrowth(currSchools, prevSchools);
-    const programGrowth = calculateGrowth(currPrograms, prevPrograms);
     const journeyGrowth = calculateGrowth(currJourneys, prevJourneys);
     const bookGrowth = calculateGrowth(currBooks, prevBooks);
     const orderGrowth = calculateGrowth(currOrders, prevOrders);
@@ -365,20 +456,79 @@ export class AdminService {
       }
     }
 
-    const formattedRecentPrograms = recentPrograms.map((p) => {
-      const enrolledCount = p.enrollments.length;
-      const revenue = p.enrollments.reduce((sum, e) => sum + e.pricePaid, 0);
-      return {
-        id: p.id,
-        title: p.title,
-        tagline: p.tagline,
-        duration: p.duration,
-        price: p.price,
-        enrolledCount,
-        revenue,
-        createdAt: p.createdAt
-      };
-    });
+    const statusCountMap = new Map<string, number>();
+    for (const row of orderStatusGroups) {
+      statusCountMap.set(row.orderStatus, row._count._all);
+    }
+
+    const onlineRow = orderPaymentMethodGroups.find((g) => g.paymentMethod === "ONLINE");
+    const codRow = orderPaymentMethodGroups.find((g) => g.paymentMethod === "COD");
+
+    const activeOrderCount = activeOrderFinancials._count._all || 0;
+    const cancelledCount = cancelledOrderFinancials._count._all || 0;
+    const totalOrdersInPeriod = activeOrderCount + cancelledCount;
+
+    const grossSubtotal = Math.round((activeOrderFinancials._sum.subtotal || 0) * 100) / 100;
+    const discountsGiven = Math.round((activeOrderFinancials._sum.discountAmount || 0) * 100) / 100;
+    const gstCollected = Math.round((activeOrderFinancials._sum.gstAmount || 0) * 100) / 100;
+    const shippingCollected = Math.round((activeOrderFinancials._sum.deliveryCharge || 0) * 100) / 100;
+    const storeNetSales = Math.round((activeOrderFinancials._sum.totalAmount || 0) * 100) / 100;
+    const cancelledValue = Math.round((cancelledOrderFinancials._sum.totalAmount || 0) * 100) / 100;
+    const pendingRefundsAmount = Math.round((refundedRequestsAgg._sum.amount || 0) * 100) / 100;
+    const combinedGrossRevenue = Math.round((grossSubtotal + expertRevenue) * 100) / 100;
+    const netRevenueAfterRefunds = Math.round((totalRevenue - pendingRefundsAmount) * 100) / 100;
+
+    const orderSummary = {
+      total: totalOrdersInPeriod,
+      placed: statusCountMap.get("PLACED") || 0,
+      processing: statusCountMap.get("PROCESSING") || 0,
+      onHold: statusCountMap.get("ON_HOLD") || 0,
+      shipped: statusCountMap.get("SHIPPED") || 0,
+      outForDelivery: statusCountMap.get("OUT_FOR_DELIVERY") || 0,
+      delivered: statusCountMap.get("DELIVERED") || 0,
+      cancelled: statusCountMap.get("CANCELLED") || 0,
+      onlineCount: onlineRow?._count._all || 0,
+      onlineRevenue: Math.round((onlineRow?._sum.totalAmount || 0) * 100) / 100,
+      codCount: codRow?._count._all || 0,
+      codRevenue: Math.round((codRow?._sum.totalAmount || 0) * 100) / 100,
+      avgOrderValue: activeOrderCount > 0 ? Math.round(storeNetSales / activeOrderCount) : 0
+    };
+
+    const pnl = {
+      grossSubtotal,
+      storeNetSales,
+      expertRevenue: Math.round(expertRevenue * 100) / 100,
+      combinedGrossRevenue,
+      discountsGiven,
+      gstCollected,
+      shippingCollected,
+      cancelledCount,
+      cancelledValue,
+      refundRequestsCount: refundedRequestsAgg._count._all || 0,
+      refundRequestsAmount: pendingRefundsAmount,
+      netRevenueBeforeCogs: netRevenueAfterRefunds,
+      netExTaxRevenue: Math.round((netRevenueAfterRefunds - gstCollected) * 100) / 100
+    };
+
+    const userSummary = {
+      total: totalMembers,
+      newInPeriod: currMembers,
+      parents: parentCount,
+      teens: teenCount,
+      learners: learnerProfilesCount,
+      active: activeUsersCount
+    };
+
+    const supportSummary = {
+      open: supportOpenCount,
+      inProgress: supportInProgressCount,
+      waitingOnCustomer: supportWaitingCount,
+      totalActive: supportOpenCount + supportInProgressCount + supportWaitingCount,
+      urgent: supportUrgentCount,
+      refunds: supportRefundsCount,
+      enquiries: supportEnquiriesCount,
+      recentOpenTickets
+    };
 
     const result = {
       totalMembers,
@@ -386,27 +536,27 @@ export class AdminService {
       totalJourneys,
       totalEpisodes,
       totalEnquiries,
-      learningPrograms,
       books,
       blogs,
       schools,
       orders,
       bookRevenue,
-      programRevenue,
       expertRevenue,
       totalRevenue,
       recentOrders,
       recentSchools,
       recentBookings,
-      recentPrograms: formattedRecentPrograms,
       trends,
       growth: revenueGrowth,
       memberGrowth,
       schoolGrowth,
-      programGrowth,
       journeyGrowth,
       bookGrowth,
-      orderGrowth
+      orderGrowth,
+      orderSummary,
+      pnl,
+      userSummary,
+      supportSummary
     };
 
     if (statsCache.size > 100) {
@@ -518,11 +668,6 @@ export class AdminService {
       where: { id: userId },
       include: {
         profile: true,
-        programEnrollments: {
-          include: {
-            program: true
-          }
-        },
         scheduledSessions: {
           include: {
             expert: {
@@ -550,7 +695,7 @@ export class AdminService {
     if (!user) throw new Error('User not found');
 
     // Run independent database queries in parallel
-    const [learners, chapters, enquiries, parentLink, demoSessions] = await Promise.all([
+    const [learners, chapters, enquiries] = await Promise.all([
       prisma.learnerProfile.findMany({
         where: { parentId: userId },
         include: {
@@ -566,31 +711,6 @@ export class AdminService {
         }
       }),
       prisma.enquiry.findMany({
-        where: {
-          OR: [
-            ...(user.email ? [{ email: user.email }] : []),
-            ...(user.phone ? [{ phone: user.phone }] : [])
-          ]
-        },
-        orderBy: { createdAt: 'desc' }
-      }),
-      prisma.parentLink.findFirst({
-        where: {
-          OR: [
-            { parentId: userId, status: 'LINKED' },
-            { teenId: userId, status: 'LINKED' }
-          ]
-        },
-        include: {
-          parent: {
-            include: { profile: true }
-          },
-          teen: {
-            include: { profile: true }
-          }
-        }
-      }),
-      prisma.demoSession.findMany({
         where: {
           OR: [
             ...(user.email ? [{ email: user.email }] : []),
@@ -628,72 +748,8 @@ export class AdminService {
       };
     });
 
-    let linkedUser = null;
-    if (parentLink) {
-      linkedUser = parentLink.parentId === userId ? parentLink.teen : parentLink.parent;
-    }
-
-    const eligibleUserIds = [userId];
-    if (linkedUser) {
-      eligibleUserIds.push(linkedUser.id);
-    }
-
-    // Parallelize dependent calls
-    const [completedCurriculumSessions, linkedEnrollmentsRaw] = await Promise.all([
-      prisma.expertSessionSchedule.findMany({
-        where: {
-          userId: { in: eligibleUserIds },
-          status: 'COMPLETED'
-        }
-      }),
-      linkedUser
-        ? prisma.programEnrollment.findMany({
-          where: { userId: linkedUser.id },
-          include: {
-            program: true
-          }
-        })
-        : Promise.resolve([])
-    ]);
-
-    // Map main user's enrollments with progress
-    const programEnrollmentsWithProgress = user.programEnrollments.map(enr => {
-      const total = (Array.isArray(enr.program.curriculum) ? enr.program.curriculum.length : 0) || 8;
-      const completed = completedCurriculumSessions.filter(s => s.programId === enr.programId).length;
-      const progressPercentage = total > 0 ? Math.round((completed / total) * 100) : 0;
-
-      return {
-        id: enr.id,
-        status: enr.status,
-        pricePaid: enr.pricePaid,
-        createdAt: enr.createdAt,
-        program: enr.program,
-        completedSessionsCount: completed,
-        totalSessions: total,
-        progressPercentage
-      };
-    });
-
-    // Map linked enrollments
-    const linkedEnrollments = linkedEnrollmentsRaw.map(enr => {
-      const total = (Array.isArray(enr.program.curriculum) ? enr.program.curriculum.length : 0) || 8;
-      const completed = completedCurriculumSessions.filter(s => s.programId === enr.programId).length;
-      const progressPercentage = total > 0 ? Math.round((completed / total) * 100) : 0;
-
-      return {
-        id: enr.id,
-        status: enr.status,
-        pricePaid: enr.pricePaid,
-        createdAt: enr.createdAt,
-        program: enr.program,
-        completedSessionsCount: completed,
-        totalSessions: total,
-        progressPercentage
-      };
-    });
-
     const expertSessions = user.scheduledSessions.filter(
-      (s: any) => s.programId === null && s.amount !== null && s.amount > 0
+      (s: any) => s.amount !== null && s.amount > 0
     );
 
     return {
@@ -711,7 +767,7 @@ export class AdminService {
         ageAtSignup: user.ageAtSignup
       },
       profile: user.profile,
-      programEnrollments: programEnrollmentsWithProgress,
+      programEnrollments: [],
       scheduledSessions: user.scheduledSessions,
       expertSessions,
       orders: user.orders,
@@ -729,8 +785,8 @@ export class AdminService {
         createdAt: l.createdAt
       })),
       linkedUser: null, // Family link feature discontinued; daughters are managed as LearnerProfiles
-      linkedEnrollments,
-      demoSessions
+      linkedEnrollments: [],
+      demoSessions: []
     };
   }
 
@@ -806,8 +862,6 @@ export class AdminService {
     await safeDelete("subscription", () => prisma.subscription.deleteMany({ where: { userId } }));
     await safeDelete("expertSessionSchedule", () => prisma.expertSessionSchedule.deleteMany({ where: { OR: [{ userId }, { expertId: userId }] } }));
     await safeDelete("courseEnrollment", () => prisma.courseEnrollment.deleteMany({ where: { userId } }));
-    await safeDelete("programEnrollment", () => prisma.programEnrollment.deleteMany({ where: { userId } }));
-    await safeDelete("demoSession", () => prisma.demoSession.deleteMany({ where: { userId } }));
     await safeDelete("escalationEvent", () => prisma.escalationEvent.deleteMany({ where: { userId } }));
     await safeDelete("expertCalendarSettings", () => prisma.expertCalendarSettings.deleteMany({ where: { userId } }));
 
@@ -1435,40 +1489,6 @@ export class AdminService {
         },
       });
 
-      if (userId) {
-        for (const item of order.items) {
-          const book = item.product as any;
-          if (!book) continue;
-          const isProg = book.id.endsWith("-private") || book.id.endsWith("-group");
-          if (isProg) {
-            const programTitle = book.id.split("-")[0].toUpperCase();
-            const program = await prisma.program.findFirst({
-              where: { title: { equals: programTitle, mode: "insensitive" } }
-            });
-            if (program) {
-              const type = (item.product as any).id.endsWith("-private") ? "PRIVATE" : "GROUP";
-              const existingEnrollment = await prisma.programEnrollment.findUnique({
-                where: {
-                  userId_programId: { userId, programId: program.id }
-                }
-              });
-              if (!existingEnrollment) {
-                await prisma.programEnrollment.create({
-                  data: {
-                    userId,
-                    programId: program.id,
-                    pricePaid: item.price,
-                    status: "ACTIVE",
-                    guestName: order.guestName,
-                    guestEmail: order.guestEmail,
-                  }
-                });
-              }
-            }
-          }
-        }
-      }
-
       return updatedOrder;
     } catch (error: any) {
       if (error instanceof AppError) throw error;
@@ -1854,13 +1874,6 @@ export class AdminService {
       data: { meetLink }
     });
 
-    try {
-      const { SessionNotificationService } = await import("../programs/session-notification.service.js");
-      await SessionNotificationService.notifySessionScheduled(updated.id, "scheduled");
-    } catch (err) {
-      console.error("Failed to send notifications for session meet link update:", err);
-    }
-
     return updated;
   }
 
@@ -1883,13 +1896,6 @@ export class AdminService {
         status: "RESCHEDULED"
       }
     });
-
-    try {
-      const { notifyProgramSessionEvent } = await import("../expert/expert.service.js");
-      await notifyProgramSessionEvent(updated.id, "rescheduled");
-    } catch (err) {
-      console.error("Failed to send notifications for admin rescheduled session:", err);
-    }
 
     return updated;
   }

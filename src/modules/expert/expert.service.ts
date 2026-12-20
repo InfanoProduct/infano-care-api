@@ -1,38 +1,7 @@
 import { prisma } from "../../db/client.js";
 import { logger } from "../../config/logger.js";
-import { ProgramsService } from "../programs/programs.service.js";
-import { SessionNotificationService } from "../programs/session-notification.service.js";
 
 export class ExpertService {
-  static async getEnrollments() {
-    const enrollments = await prisma.programEnrollment.findMany({
-      where: {
-        status: "ACTIVE",
-        program: { isActive: true }
-      },
-      include: {
-        program: {
-          select: { id: true, title: true }
-        },
-        user: {
-          select: { id: true, profile: { select: { displayName: true } }, username: true }
-        }
-      },
-      orderBy: { createdAt: "desc" }
-    });
-
-    // Map guestName back into the user display name if it exists
-    return enrollments.map(e => ({
-      ...e,
-      user: {
-        ...e.user,
-        profile: {
-          ...e.user?.profile,
-          displayName: e.guestName || e.user?.profile?.displayName || e.user?.username
-        }
-      }
-    }));
-  }
 
   static async getCalendarSettings(expertId: string) {
     const settings = await prisma.expertCalendarSettings.findUnique({
@@ -63,69 +32,6 @@ export class ExpertService {
     return settings;
   }
 
-  static async getEnrollmentDetails(enrollmentId: string) {
-    const enrollment = await prisma.programEnrollment.findUnique({
-      where: { id: enrollmentId },
-      include: {
-        program: {
-          select: { id: true, title: true, consultations: true, curriculum: true }
-        },
-        batch: {
-          select: { id: true, name: true, status: true, maxCapacity: true }
-        },
-        user: {
-          select: { id: true, profile: { select: { displayName: true } }, username: true }
-        }
-      }
-    });
-
-    if (!enrollment) {
-      throw new Error("Enrollment not found");
-    }
-
-    // Fetch all expert sessions for this specific user or batch and program
-    const sessions = await prisma.expertSessionSchedule.findMany({
-      where: {
-        programId: enrollment.programId,
-        OR: [
-          { userId: enrollment.userId },
-          ...(enrollment.batchId ? [{ batchId: enrollment.batchId }] : [])
-        ]
-      },
-      orderBy: { sessionNumber: "asc" },
-      include: {
-        expert: {
-          select: {
-            username: true,
-            profile: {
-              select: {
-                displayName: true
-              }
-            }
-          }
-        }
-      }
-    });
-
-    return {
-      enrollment: {
-        ...enrollment,
-        user: {
-          ...enrollment.user,
-          profile: {
-            ...enrollment.user?.profile,
-            displayName: enrollment.guestName || enrollment.user?.profile?.displayName || enrollment.user?.username
-          }
-        },
-        program: {
-          ...enrollment.program,
-          sessionsList: ProgramsService.getMockSessionsForProgram(enrollment.program.title)
-        }
-      },
-      sessions
-    };
-  }
-
   static async getSessions(expertId: string) {
     return await prisma.expertSessionSchedule.findMany({
       where: { expertId },
@@ -134,57 +40,6 @@ export class ExpertService {
       },
       orderBy: { scheduledAt: "desc" }
     });
-  }
-
-  static async scheduleSession(expertId: string, data: { userId?: string, batchId?: string, programId: string, sessionNumber: number, meetLink: string, scheduledAt: string }) {
-    if (!data.userId && !data.batchId) {
-      throw new Error("Either userId or batchId must be provided to schedule a session");
-    }
-
-    const whereClause: any = {
-      programId: data.programId,
-      sessionNumber: data.sessionNumber
-    };
-    if (data.batchId) {
-      whereClause.batchId = data.batchId;
-    } else {
-      whereClause.userId = data.userId;
-    }
-
-    // Check if this session number is already scheduled
-    const existing = await prisma.expertSessionSchedule.findFirst({
-      where: whereClause
-    });
-
-    if (existing) {
-      // Update existing if already scheduled
-      const updated = await prisma.expertSessionSchedule.update({
-        where: { id: existing.id },
-        data: {
-          expertId,
-          meetLink: data.meetLink,
-          scheduledAt: new Date(data.scheduledAt),
-          status: "SCHEDULED"
-        }
-      });
-      await notifyProgramSessionEvent(updated.id, "rescheduled");
-      return updated;
-    }
-
-    const created = await prisma.expertSessionSchedule.create({
-      data: {
-        userId: data.userId || null,
-        batchId: data.batchId || null,
-        expertId,
-        programId: data.programId,
-        sessionNumber: data.sessionNumber,
-        meetLink: data.meetLink,
-        scheduledAt: new Date(data.scheduledAt),
-        status: "SCHEDULED"
-      }
-    });
-    await notifyProgramSessionEvent(created.id, "scheduled");
-    return created;
   }
 
   static async completeSession(expertId: string, sessionId: string) {
@@ -216,9 +71,6 @@ export class ExpertService {
       where: { id: sessionId },
       data: { meetLink }
     });
-    SessionNotificationService.notifySessionScheduled(updated.id, "scheduled").catch(err => {
-      logger.error({ err, sessionId }, "Failed to dispatch meetLink update notifications");
-    });
     return updated;
   }
 
@@ -234,7 +86,6 @@ export class ExpertService {
         status: "RESCHEDULED"
       }
     });
-    await notifyProgramSessionEvent(updated.id, "rescheduled");
     return updated;
   }
 
@@ -431,9 +282,5 @@ export class ExpertService {
       throw error;
     }
   }
-}
-
-export async function notifyProgramSessionEvent(sessionId: string, eventType: "scheduled" | "rescheduled") {
-  return SessionNotificationService.notifySessionScheduled(sessionId, eventType);
 }
 

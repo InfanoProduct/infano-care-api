@@ -44,16 +44,13 @@ export class ChatService {
     }
 
     try {
-      const [allPrograms, allChapters] = await Promise.all([
-        prisma.program.findMany({ where: { isActive: true }, select: { title: true, tagline: true, description: true, duration: true } }),
-        prisma.courseChapter.findMany({ orderBy: { sortOrder: "asc" }, select: { worldName: true, theme: true } })
-      ]);
+      const allChapters = await prisma.courseChapter.findMany({ orderBy: { sortOrder: "asc" }, select: { worldName: true, theme: true } });
 
       const formattedChapters = allChapters.map((c) => ({ title: c.worldName, description: c.theme }));
-      ChatService.cachedPrograms = allPrograms;
+      ChatService.cachedPrograms = [];
       ChatService.cachedJourneys = formattedChapters;
       ChatService.lastCacheTime = now;
-      return [allPrograms, formattedChapters];
+      return [[], formattedChapters];
     } catch (err) {
       logger.error(err, 'Failed to fetch active programs/journeys, falling back to empty/stale cache');
       return [ChatService.cachedPrograms || [], ChatService.cachedJourneys || []];
@@ -403,16 +400,12 @@ ETHICAL BOUNDARIES:
 
       if (needsDetailedContext) {
         // Fetch primary linking and progress records in parallel
-        const [userLinks, userEnrollments, userActiveProgress, userNextSessionResult] = await Promise.all([
+        const [userLinks, userActiveProgress, userNextSessionResult] = await Promise.all([
           prisma.parentLink.findMany({
             where: {
               OR: [{ parentId: userId }, { teenId: userId }],
               status: "LINKED"
             }
-          }),
-          prisma.programEnrollment.findMany({
-            where: { userId, status: "ACTIVE", program: { isActive: true } },
-            include: { program: true }
           }),
           prisma.learnerLessonProgress.findFirst({
             where: { learner: { parentId: userId } },
@@ -449,34 +442,7 @@ ETHICAL BOUNDARIES:
           };
         }
 
-        // Resolve own program progress details in parallel
-        userProgramsProgress = await Promise.all(
-          userEnrollments.map(async (enrollment) => {
-            const program = enrollment.program;
-            const totalSessions = (program as any).curriculum?.length || 8;
-            const [completedSessions, nextProgSession] = await Promise.all([
-              prisma.expertSessionSchedule.count({
-                where: { userId, programId: program.id, status: "COMPLETED" }
-              }),
-              prisma.expertSessionSchedule.findFirst({
-                where: {
-                  userId,
-                  programId: program.id,
-                  scheduledAt: { gte: new Date() },
-                  status: "SCHEDULED"
-                },
-                orderBy: { scheduledAt: "asc" }
-              })
-            ]);
-            return {
-              programTitle: program.title,
-              completedSessions,
-              totalSessions,
-              percentComplete: totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0,
-              nextSessionAt: nextProgSession ? formatDateTime(nextProgSession.scheduledAt) : null
-            };
-          })
-        );
+        userProgramsProgress = [];
 
         // Resolve parent links for teen user: include parent contact + status
         if (user && user.role === 'TEEN') {
@@ -487,56 +453,13 @@ ETHICAL BOUNDARIES:
               include: { profile: true }
             });
 
-            // For the teen, we want two things:
-            // 1) `linkedParents` should include each parent's basic info + their active journey and enrolled programs (parent-only)
-            // 2) The teen's `enrolledPrograms` SHOULD include programs enrolled by the teen AND by their linked parents (union)
+            userProgramsProgress = [];
 
-            // Fetch combined enrollments for teen + parents to show to the teen
-            const combinedEnrollments = await prisma.programEnrollment.findMany({
-              where: { userId: { in: [userId, ...parentIds] }, status: 'ACTIVE', program: { isActive: true } },
-              include: { program: true }
-            });
-
-            // Build teen view of enrolled programs (dedupe by program id)
-            const progMap: Record<string, any> = {};
-            for (const enrollment of combinedEnrollments) {
-              const program = enrollment.program;
-              progMap[program.id] = program;
-            }
-
-            // Compute progress for each program across teen+parent combined (count completed sessions across both)
-            userProgramsProgress = await Promise.all(
-              Object.values(progMap).map(async (program: any) => {
-                const totalSessions = program.sessions || 8;
-                const [completedSessions, nextProgSession] = await Promise.all([
-                  prisma.expertSessionSchedule.count({
-                    where: { userId: { in: [userId, ...parentIds] }, programId: program.id, status: 'COMPLETED' }
-                  }),
-                  prisma.expertSessionSchedule.findFirst({
-                    where: {
-                      userId: { in: [userId, ...parentIds] },
-                      programId: program.id,
-                      scheduledAt: { gte: new Date() },
-                      status: 'SCHEDULED'
-                    },
-                    orderBy: { scheduledAt: 'asc' }
-                  })
-                ]);
-                return {
-                  programTitle: program.title,
-                  completedSessions,
-                  totalSessions,
-                  percentComplete: totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0,
-                  nextSessionAt: nextProgSession ? formatDateTime(nextProgSession.scheduledAt) : null
-                };
-              })
-            );
-
-            // Build linked parent statuses with their own active journey and enrolled programs (parent-only)
+            // Build linked parent statuses with their own active journey
             const parentPromises = parents.map(async (p) => {
               const parentId = p.id;
 
-              const [parentActiveProgress, parentNextSession, parentEnrollments] = await Promise.all([
+              const [parentActiveProgress, parentNextSession] = await Promise.all([
                 prisma.learnerLessonProgress.findFirst({
                   where: { learner: { parentId } },
                   orderBy: { updatedAt: 'desc' },
@@ -545,8 +468,7 @@ ETHICAL BOUNDARIES:
                 prisma.expertSessionSchedule.findFirst({
                   where: { userId: parentId, scheduledAt: { gte: new Date() }, status: 'SCHEDULED' },
                   orderBy: { scheduledAt: 'asc' }
-                }),
-                prisma.programEnrollment.findMany({ where: { userId: parentId, status: 'ACTIVE', program: { isActive: true } }, include: { program: true } })
+                })
               ]);
 
               let activeJourney = null;
@@ -560,23 +482,7 @@ ETHICAL BOUNDARIES:
                 activeJourney = { name: parentActiveProgress.lesson.chapter.worldName, percentComplete };
               }
 
-              const parentProgramsProgress = await Promise.all(
-                parentEnrollments.map(async (enrollment) => {
-                  const program = enrollment.program;
-                  const totalSessions = (program as any).curriculum?.length || 8;
-                  const [completedSessions, nextProgSession] = await Promise.all([
-                    prisma.expertSessionSchedule.count({ where: { userId: parentId, programId: program.id, status: 'COMPLETED' } }),
-                    prisma.expertSessionSchedule.findFirst({ where: { userId: parentId, programId: program.id, scheduledAt: { gte: new Date() }, status: 'SCHEDULED' }, orderBy: { scheduledAt: 'asc' } })
-                  ]);
-                  return {
-                    programTitle: program.title,
-                    completedSessions,
-                    totalSessions,
-                    percentComplete: totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0,
-                    nextSessionAt: nextProgSession ? formatDateTime(nextProgSession.scheduledAt) : null
-                  };
-                })
-              );
+              const parentProgramsProgress: any[] = [];
 
               return {
                 name: p.profile?.displayName || p.username || 'Parent',
@@ -611,7 +517,7 @@ ETHICAL BOUNDARIES:
             if (!link.teen) return null;
             const teenId = link.teen.id;
 
-            const [activeProgress, nextSession, recentLogs, teenEnrollments] = await Promise.all([
+            const [activeProgress, nextSession, recentLogs] = await Promise.all([
               prisma.learnerLessonProgress.findFirst({
                 where: { learner: { parentId: teenId } },
                 orderBy: { updatedAt: "desc" },
@@ -634,10 +540,6 @@ ETHICAL BOUNDARIES:
                 },
                 orderBy: { date: "desc" },
                 select: { date: true, moodPrimary: true }
-              }),
-              prisma.programEnrollment.findMany({
-                where: { userId: { in: [teenId, userId] }, status: "ACTIVE", program: { isActive: true } },
-                include: { program: true }
               })
             ]);
 
@@ -657,33 +559,7 @@ ETHICAL BOUNDARIES:
               };
             }
 
-            const teenProgramsProgress = await Promise.all(
-              teenEnrollments.map(async (enrollment) => {
-                const program = enrollment.program;
-                const totalSessions = (program as any).curriculum?.length || 8;
-                const [completedSessions, nextProgSession] = await Promise.all([
-                  prisma.expertSessionSchedule.count({
-                    where: { userId: { in: [teenId, userId] }, programId: program.id, status: "COMPLETED" }
-                  }),
-                  prisma.expertSessionSchedule.findFirst({
-                    where: {
-                      userId: { in: [teenId, userId] },
-                      programId: program.id,
-                      scheduledAt: { gte: new Date() },
-                      status: "SCHEDULED"
-                    },
-                    orderBy: { scheduledAt: "asc" }
-                  })
-                ]);
-                return {
-                  programTitle: program.title,
-                  completedSessions,
-                  totalSessions,
-                  percentComplete: totalSessions > 0 ? Math.round((completedSessions / totalSessions) * 100) : 0,
-                  nextSessionAt: nextProgSession ? formatDateTime(nextProgSession.scheduledAt) : null
-                };
-              })
-            );
+            const teenProgramsProgress: any[] = [];
 
             return {
               name: link.teen.profile?.displayName || link.teen.username || "Daughter",

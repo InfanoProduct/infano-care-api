@@ -4,8 +4,6 @@ import { authenticate } from "../../common/middleware/auth.js";
 import { requireAdmin } from "../../common/middleware/requireAdmin.js";
 import { upload } from "../../common/middleware/upload.js";
 import { TrackerContentController } from "../tracker/tracker_content.controller.js";
-import { ProgramsController } from "../programs/programs.controller.js";
-import { BatchController } from "../programs/batch.controller.js";
 import { requireRole } from "../school/requireRole.middleware.js";
 
 const router = Router();
@@ -91,37 +89,6 @@ router.get("/tracker/articles", TrackerContentController.listArticles);
 router.post("/tracker/articles", TrackerContentController.createArticle);
 router.patch("/tracker/articles/:id", TrackerContentController.updateArticle);
 router.delete("/tracker/articles/:id", TrackerContentController.deleteArticle);
-
-// Learning Programs Management
-router.get("/programs", ProgramsController.adminList);
-router.post("/programs", requireRole(["ADMIN", "OPS_MANAGER"]), ProgramsController.adminCreate);
-router.patch("/programs/:id", requireRole(["ADMIN", "OPS_MANAGER"]), ProgramsController.adminUpdate);
-router.delete("/programs/:id", requireRole(["ADMIN", "OPS_MANAGER"]), ProgramsController.adminDelete);
-
-// Learning Programs Batches Management
-router.get("/programs/batches/all", BatchController.listAll);
-router.get("/programs/:programId/batches", BatchController.listByProgram);
-router.get("/programs/batches/:id", BatchController.getById);
-router.post("/programs/:programId/batches", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.create);
-router.patch("/programs/batches/:id", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.update);
-router.delete("/programs/batches/:id", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.delete);
-
-// Batch Sessions Management
-router.post("/programs/batches/:id/sessions", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.scheduleSession);
-router.patch("/programs/batches/:id/sessions/:sessionId", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.updateSession);
-router.delete("/programs/batches/:id/sessions/:sessionId", requireRole(["ADMIN", "OPS_MANAGER"]), BatchController.deleteSession);
-
-// Learning Programs Enrollments
-router.get("/programs/check-user", ProgramsController.checkUserByPhone);
-router.get("/programs/enrollments", ProgramsController.adminListEnrollments);
-router.post("/programs/enrollments", requireRole(["ADMIN", "OPS_MANAGER"]), ProgramsController.adminCreateEnrollment);
-
-router.patch("/programs/enrollments/:id", ProgramsController.adminUpdateEnrollmentStatus);
-
-// Learning Programs Demo Sessions Bookings
-router.get("/programs/demos", ProgramsController.adminListDemos);
-router.get("/programs/demos/:id", ProgramsController.adminGetDemo);
-router.patch("/programs/demos/:id", ProgramsController.adminUpdateDemoStatus);
 
 // Expert Session Schedule Management (Admin can view all & set meeting links)
 router.get("/expert-sessions", AdminController.getExpertSessions);
