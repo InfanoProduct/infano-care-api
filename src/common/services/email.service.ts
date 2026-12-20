@@ -122,23 +122,6 @@ export const sendProgramSessionEmail = async (to: string, data: {
   return sendEmail(to, subject, html);
 };
 
-export const sendProgramEnrolledEmail = async (to: string, data: {
-  recipient_name: string;
-  program_title: string;
-  program_tagline?: string;
-  duration?: string;
-  batch_name?: string;
-}) => {
-  const subject = `Welcome to ${data.program_title}! 🎉 Your Enrollment is Confirmed`;
-  const preheaderText = `You are successfully enrolled in ${data.program_title}. Access your dashboard and curriculum now.`;
-  const html = await compileEmailTemplate('program-enrolled', {
-    ...data,
-    subject,
-    preheaderText
-  });
-  return sendEmail(to, subject, html);
-};
-
 export const sendAuthOtpEmail = async (to: string, otp: string) => {
   const subject = `${otp} is your Infano.Care login code`;
   const html = await compileEmailTemplate("auth-otp", {

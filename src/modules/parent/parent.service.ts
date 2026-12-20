@@ -158,21 +158,6 @@ export class ParentService {
       orderBy: { scheduledAt: "asc" }
     });
 
-    // 5. Program Enrollments
-    const enrollments = await prisma.programEnrollment.findMany({
-      where: {
-        userId: { in: teenId ? [userId, teenId] : [userId] },
-        status: "ACTIVE",
-        program: { isActive: true }
-      },
-      include: {
-        program: { select: { title: true } }
-      }
-    });
-    
-    // De-duplicate programs by title
-    const programTitles = [...new Set(enrollments.map(e => e.program.title))];
-
     return {
       isLinked: true,
       daughterName,
@@ -185,7 +170,7 @@ export class ParentService {
       moodTrend: recentLogs,
       nextExpertSession: nextSession ? nextSession.scheduledAt : null,
       nextExpertSessionStatus: nextSession ? nextSession.status : null,
-      programs: programTitles
+      programs: []
     };
   }
 
@@ -231,7 +216,6 @@ export class ParentService {
       recentCycleLogs,
       lessonProgresses,
       courseJournalEntries,
-      enrollments,
       expertSessions,
       wellnessScore,
       journalEntries,
@@ -261,14 +245,6 @@ export class ParentService {
           : { learner: { parentId: teenId } },
         orderBy: { createdAt: "desc" },
         take: 10
-      }),
-      prisma.programEnrollment.findMany({
-        where: {
-          userId: { in: teenId ? [teenId, parentId] : [parentId] },
-          status: "ACTIVE",
-          program: { isActive: true }
-        },
-        include: { program: true }
       }),
       prisma.expertSessionSchedule.findMany({
         where: { userId: { in: teenId ? [teenId, parentId] : [parentId] } },
@@ -472,7 +448,7 @@ export class ParentService {
     };
 
     // 5. Course / Programs & Sessions
-    const uniquePrograms = Array.from(new Set(enrollments.map(e => e.program.title)));
+    const uniquePrograms: string[] = [];
     const upcomingSessions = expertSessions.filter(s => new Date(s.scheduledAt) >= new Date() && (s.status === "SCHEDULED" || s.status === "RESCHEDULED"));
     const completedSessionsCount = expertSessions.filter(s => s.status === "COMPLETED").length;
     const nextSession = upcomingSessions.length > 0 ? upcomingSessions[0] : null;

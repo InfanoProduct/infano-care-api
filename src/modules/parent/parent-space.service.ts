@@ -18,7 +18,7 @@ export class ParentSpaceService {
       select: { phone: true },
     });
 
-    const [userOrders, courseEnrollments, programEnrollments, refunds, issueReports, learners] = await Promise.all([
+    const [userOrders, courseEnrollments, refunds, issueReports, learners] = await Promise.all([
       prisma.order.findMany({
         where: {
           userId,
@@ -35,11 +35,6 @@ export class ParentSpaceService {
       prisma.courseEnrollment.findMany({
         where: { userId },
         include: { course: true },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.programEnrollment.findMany({
-        where: { userId },
-        include: { program: true },
         orderBy: { createdAt: "desc" },
       }),
       prisma.orderRefundRequest.findMany({
@@ -99,7 +94,7 @@ export class ParentSpaceService {
       })),
       courseEnrollments,
       lmsEnrollments: courseEnrollments,
-      programEnrollments,
+      programEnrollments: [],
       refunds,
       learners,
     };
@@ -134,20 +129,19 @@ export class ParentSpaceService {
       throw new AppError("Order not found.", 404);
     }
     const courseEnr = !order && !matchedGuestOrder ? await prisma.courseEnrollment.findFirst({ where: { id: orderId, userId } }) : null;
-    const prog = !order && !matchedGuestOrder && !courseEnr ? await prisma.programEnrollment.findFirst({ where: { id: orderId, userId } }) : null;
 
-    if (!order && !matchedGuestOrder && !courseEnr && !prog) {
+    if (!order && !matchedGuestOrder && !courseEnr) {
       throw new AppError("Order not found.", 404);
     }
 
     const resolvedOrder = order || matchedGuestOrder;
-    const createdAt = (resolvedOrder?.createdAt || courseEnr?.createdAt || prog?.createdAt) as Date;
+    const createdAt = (resolvedOrder?.createdAt || courseEnr?.createdAt) as Date;
     const daysSince = Math.floor((Date.now() - new Date(createdAt).getTime()) / (1000 * 60 * 60 * 24));
     if (daysSince > 7) {
       throw new AppError("The 7-day happiness promise window has closed for this order.", 400);
     }
 
-    const amount = resolvedOrder ? resolvedOrder.totalAmount : courseEnr ? courseEnr.pricePaid : (prog?.pricePaid || 0);
+    const amount = resolvedOrder ? resolvedOrder.totalAmount : (courseEnr?.pricePaid || 0);
 
     const refund = await prisma.orderRefundRequest.create({
       data: {

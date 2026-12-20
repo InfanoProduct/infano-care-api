@@ -6,15 +6,6 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 
 export class ExpertController {
-  static async getEnrollments(req: Request, res: Response) {
-    try {
-      const enrollments = await ExpertService.getEnrollments();
-      res.json(enrollments);
-    } catch (error: any) {
-      res.status(500).json({ error: error.message });
-    }
-  }
-
   static async getCalendarSettings(req: Request, res: Response) {
     try {
       const expertId = (req as any).user?.id;
@@ -37,15 +28,6 @@ export class ExpertController {
     }
   }
 
-  static async getEnrollmentDetails(req: Request, res: Response) {
-    try {
-      const details = await ExpertService.getEnrollmentDetails(req.params.id as string);
-      res.json(details);
-    } catch (error: any) {
-      res.status(400).json({ error: error.message });
-    }
-  }
-
   static async getSessions(req: Request, res: Response) {
     try {
       const expertId = (req as any).userId;
@@ -55,18 +37,6 @@ export class ExpertController {
       res.json(sessions);
     } catch (error: any) {
       res.status(500).json({ error: error.message });
-    }
-  }
-
-  static async scheduleSession(req: Request, res: Response) {
-    try {
-      const expertId = (req as any).userId;
-      if (!expertId) return res.status(401).json({ error: "Unauthorized" });
-
-      const session = await ExpertService.scheduleSession(expertId, req.body);
-      res.status(201).json(session);
-    } catch (error: any) {
-      res.status(400).json({ error: error.message });
     }
   }
 
