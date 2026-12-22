@@ -1,8 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { AppError } from "./errorHandler.js";
-
-const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
+import { env } from "../../config/env.js";
 
 export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   const header = req.headers.authorization;
@@ -11,7 +10,7 @@ export function requireAuth(req: Request, _res: Response, next: NextFunction) {
   }
   const token = header.slice(7);
   try {
-    const payload: any = jwt.verify(token, JWT_ACCESS_SECRET);
+    const payload: any = jwt.verify(token, env.JWT_ACCESS_SECRET);
     (req as any).userId        = payload.sub;
     req.authSessionId = typeof payload.sid === "string" ? payload.sid : undefined;
     (req as any).contentTier  = payload.contentTier;

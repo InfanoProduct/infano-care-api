@@ -4,13 +4,32 @@ import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { StorageService } from "../../common/utils/storage.js";
 
+const SAFE_USER_SELECT = {
+  id: true,
+  username: true,
+  phone: true,
+  email: true,
+  parentEmail: true,
+  role: true,
+  accountStatus: true,
+  contentTier: true,
+  onboardingStep: true,
+  onboardingCompletedAt: true,
+  birthMonth: true,
+  birthYear: true,
+  isVerified: true,
+  createdAt: true,
+  updatedAt: true,
+  profile: true,
+} as const;
+
 export class UserController {
   static async getMe(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).userId || (req as any).user?.id;
       const user = await prisma.user.findUnique({
         where: { id: userId },
-        include: { profile: true },
+        select: SAFE_USER_SELECT,
       });
       if (!user) throw new AppError("User not found", 404);
 
@@ -33,7 +52,7 @@ export class UserController {
       const [user, cycleProfile] = await Promise.all([
         prisma.user.findUnique({
           where: { id: userId },
-          include: { profile: true },
+          select: SAFE_USER_SELECT,
         }),
         prisma.cycleProfile.findUnique({
           where: { userId },
@@ -130,8 +149,11 @@ export class UserController {
     try {
       const userId = (req as any).userId || (req as any).user?.id;
       const { role } = req.body;
-      // Standard members are PARENT by default (daughters are created as learner profiles under parent)
-      const targetRole = (role === "EXPERT" || role === "PEER") ? role : "PARENT";
+      // Self-service role setup may only select standard member roles (never EXPERT/ADMIN)
+      if (role && role !== "PARENT" && role !== "TEEN") {
+        throw new AppError("Forbidden: privileged roles can only be assigned by an administrator.", 403);
+      }
+      const targetRole = role === "TEEN" ? "TEEN" : "PARENT";
 
       // Enforce that a user/phone number can only have one role
       const existingUser = await prisma.user.findUnique({
@@ -226,7 +248,7 @@ export class UserController {
 
       const updatedUser = await prisma.user.findUnique({
         where: { id: userId },
-        include: { profile: true }
+        select: SAFE_USER_SELECT,
       });
 
       res.status(200).json({

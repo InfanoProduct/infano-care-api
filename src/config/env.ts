@@ -30,7 +30,7 @@ const envSchema = z.object({
   GRAYLOG_HOST: z.string().optional(),
   GRAYLOG_PORT: z.coerce.number().int().positive().optional().default(12201),
   LOG_DRIVER: z.enum(["pretty", "gelf", "json"]).optional().default("pretty"),
-  CRYPTO_KEY: z.string().length(64).default("0".repeat(64)), // 32 bytes in hex
+  CRYPTO_KEY: z.string().length(64).default("0".repeat(64)), // 32 bytes in hex (validated in prod below)
   JWT_ACCESS_SECRET: z.string().default("infano_access_secret_dev"),
   FIREBASE_SERVICE_ACCOUNT_PATH: z.string().optional(),
   FIREBASE_SERVICE_ACCOUNT_JSON: z.string().optional(),
@@ -66,3 +66,12 @@ export type Env = z.infer<typeof envSchema>;
 export const env: Env = envSchema.parse(process.env);
 
 export const isProd = env.NODE_ENV === "production";
+
+if (isProd) {
+  if (!env.JWT_ACCESS_SECRET || env.JWT_ACCESS_SECRET === "infano_access_secret_dev") {
+    throw new Error("FATAL: JWT_ACCESS_SECRET must be configured with a strong secret in production.");
+  }
+  if (!env.CRYPTO_KEY || env.CRYPTO_KEY === "0".repeat(64)) {
+    throw new Error("FATAL: CRYPTO_KEY must be configured in production.");
+  }
+}
