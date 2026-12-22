@@ -269,7 +269,7 @@ export class ShopService {
               orderStatus: { not: "CANCELLED" },
               OR: [
                 { paymentStatus: PaymentStatus.COMPLETED },
-                { paymentMethod: PaymentMethod.COD },
+                { paymentMethod: PaymentMethod.COD, orderStatus: OrderStatus.DELIVERED },
               ],
             },
             include: {
@@ -288,6 +288,30 @@ export class ShopService {
           }),
         ]);
 
+        // Pre-fetch catalog prices for component slugs inside past combos for proportional credit weighting
+        const pastComboSlugs = new Set<string>();
+        for (const pastOrder of pastOrders) {
+          for (const pastItem of pastOrder.items) {
+            const p = pastItem.product;
+            if (p?.type === ProductType.COMBO && Array.isArray(p.bundleItems)) {
+              for (const part of p.bundleItems as any[]) {
+                const s = String(part?.slug || "").trim();
+                if (s) pastComboSlugs.add(s);
+              }
+            }
+          }
+        }
+        const pastSlugCatalogPrice = new Map<string, number>();
+        if (pastComboSlugs.size > 0) {
+          const componentProds = await tx.product.findMany({
+            where: { slug: { in: Array.from(pastComboSlugs) } },
+            select: { slug: true, price: true },
+          });
+          for (const cp of componentProds) {
+            if (cp.slug) pastSlugCatalogPrice.set(cp.slug, Number(cp.price || 0));
+          }
+        }
+
         for (const pastOrder of pastOrders) {
           for (const pastItem of pastOrder.items) {
             const p = pastItem.product;
@@ -298,12 +322,17 @@ export class ShopService {
             if (p.type === ProductType.COMBO && Array.isArray(p.bundleItems)) {
               const parts = p.bundleItems as any[];
               if (parts.length > 0) {
-                const perPart = Number(pastItem.price || 0) / parts.length;
+                const paidTotal = Number(pastItem.price || 0);
+                const catalogTotal = parts.reduce(
+                  (sum, part) => sum + (pastSlugCatalogPrice.get(String(part?.slug || "").trim()) || 0),
+                  0
+                );
                 for (const part of parts) {
                   const s = String(part?.slug || "").trim();
-                  if (s && !ownedSlugPaidMap.has(s)) {
-                    ownedSlugPaidMap.set(s, perPart);
-                  }
+                  if (!s || ownedSlugPaidMap.has(s)) continue;
+                  const partCatalog = pastSlugCatalogPrice.get(s) || 0;
+                  const allocated = catalogTotal > 0 ? (partCatalog / catalogTotal) * paidTotal : paidTotal / parts.length;
+                  ownedSlugPaidMap.set(s, Math.round(allocated * 100) / 100);
                 }
               }
             }
@@ -311,14 +340,27 @@ export class ShopService {
         }
 
         if (pastCourseEnrollments.length > 0) {
+          const enrolledByCourseId = new Map<string, number>();
+          for (const enr of pastCourseEnrollments) {
+            if (enr.courseId) {
+              enrolledByCourseId.set(
+                enr.courseId,
+                Math.max(enrolledByCourseId.get(enr.courseId) ?? 0, Number(enr.pricePaid || 0))
+              );
+            }
+          }
           const courseProducts = await tx.product.findMany({
-            where: { type: ProductType.COURSE, isActive: true },
-            select: { slug: true, price: true },
+            where: {
+              type: ProductType.COURSE,
+              isActive: true,
+              courseId: { in: Array.from(enrolledByCourseId.keys()) },
+            },
+            select: { slug: true, price: true, courseId: true },
           });
-          const enrolledPaid = Number(pastCourseEnrollments[0]?.pricePaid || 0);
           for (const cp of courseProducts) {
             if (cp.slug && !ownedSlugPaidMap.has(cp.slug)) {
-              ownedSlugPaidMap.set(cp.slug, enrolledPaid > 0 ? enrolledPaid : Number(cp.price || 0));
+              const paid = cp.courseId ? (enrolledByCourseId.get(cp.courseId) ?? 0) : 0;
+              ownedSlugPaidMap.set(cp.slug, paid > 0 ? paid : Number(cp.price || 0));
             }
           }
         }
@@ -366,6 +408,10 @@ export class ShopService {
         const remainingBundleItems = isComboUpgrade
           ? bundleList.filter((b) => !ownedSlugPaidMap.has(String(b?.slug || "").trim()))
           : bundleList;
+
+        if (isComboUpgrade && remainingBundleItems.length === 0) {
+          throw new AppError(`You already own every item in ${product.title}.`, 400);
+        }
 
         const itemIsPhysical =
           product.type === ProductType.COMBO && bundleList.length > 0
