@@ -22,7 +22,7 @@ const razorpay = new Razorpay({
   key_secret: env.RAZORPAY_KEY_SECRET || "",
 });
 
-const GST_RATE = 0.05; // 5% for books
+const DIGITAL_GST_RATE = 0.18; // 18% GST for eBooks/PDFs (OIDAR/Service) & digital courses (SAC 999293/999294). Printed books (HSN 4901) are 0% Exempt.
 
 function getPhoneMatchVariants(phone?: string | null): string[] {
   if (!phone) return [];
@@ -341,6 +341,7 @@ export class ShopService {
       let subtotal = 0;
       let hasPhysicalItems = false;
       const orderItems: { productId: string; quantity: number; price: number }[] = [];
+      const taxLineMeta: { lineTotal: number; product: any; activeBundleItems: any[] }[] = [];
       const fetchedProducts: any[] = [];
       const bookTitles: Record<string, string> = {};
       const bookImageUrls: Record<string, string> = {};
@@ -408,6 +409,11 @@ export class ShopService {
           quantity: item.quantity,
           price: itemPrice,
         });
+        taxLineMeta.push({
+          lineTotal: itemPrice * item.quantity,
+          product,
+          activeBundleItems: remainingBundleItems,
+        });
       }
 
       if (!hasPhysicalItems && data.paymentMethod === PaymentMethod.COD) {
@@ -446,6 +452,11 @@ export class ShopService {
       }
 
       // 3. Calculate GST and Total
+      // GST Rates by Format (India domestic):
+      // - Printed Books (BOOK, WORKBOOK, physical-only COMBO): 0% Exempt (HSN 4901)
+      // - eBooks & PDFs (EBOOK): 18% GST (OIDAR / Service)
+      // - Digital Courses (COURSE, digital-only COMBO): 18% GST (SAC 999293 / 999294)
+      // - Hybrid COMBO: 0% on printed share, 18% inclusive on digital share
       let taxableSubtotal = subtotal - discountAmount;
       let taxableAmount = taxableSubtotal;
       let cgstAmount = 0;
@@ -454,6 +465,80 @@ export class ShopService {
       let deliveryCharge = 0;
       let totalAmount = taxableSubtotal;
 
+      const computeDomesticGst = async () => {
+        const discountFactor = subtotal > 0 ? Math.max(0, (subtotal - discountAmount) / subtotal) : 1;
+
+        // Gather component slugs for any hybrid combo items so we can weight by catalog price
+        const comboComponentSlugs = new Set<string>();
+        for (const meta of taxLineMeta) {
+          if (meta.product.type === ProductType.COMBO && meta.activeBundleItems.length > 0) {
+            const hasPhys = meta.activeBundleItems.some((b: any) => String(b?.format || "").toUpperCase() === "PHYSICAL");
+            const hasDig = meta.activeBundleItems.some((b: any) => String(b?.format || "").toUpperCase() === "DIGITAL");
+            if (hasPhys && hasDig) {
+              for (const b of meta.activeBundleItems) {
+                const s = String(b?.slug || "").trim();
+                if (s) comboComponentSlugs.add(s);
+              }
+            }
+          }
+        }
+
+        const slugPriceMap = new Map<string, number>();
+        if (comboComponentSlugs.size > 0) {
+          const componentProducts = await tx.product.findMany({
+            where: { slug: { in: Array.from(comboComponentSlugs) } },
+            select: { slug: true, price: true },
+          });
+          for (const cp of componentProducts) {
+            if (cp.slug) {
+              slugPriceMap.set(cp.slug, Number(cp.price || 0));
+            }
+          }
+        }
+
+        let accTaxable = 0;
+        let accGst = 0;
+
+        for (const meta of taxLineMeta) {
+          const netLine = meta.lineTotal * discountFactor;
+          const p = meta.product;
+          let digitalShare = 0;
+
+          if (p.type === ProductType.BOOK || p.type === ProductType.WORKBOOK) {
+            digitalShare = 0;
+          } else if (p.type === ProductType.EBOOK || p.type === ProductType.COURSE) {
+            digitalShare = 1;
+          } else if (p.type === ProductType.COMBO && meta.activeBundleItems.length > 0) {
+            const physItems = meta.activeBundleItems.filter((b: any) => String(b?.format || "").toUpperCase() === "PHYSICAL");
+            const digItems = meta.activeBundleItems.filter((b: any) => String(b?.format || "").toUpperCase() === "DIGITAL");
+            if (digItems.length === 0) {
+              digitalShare = 0;
+            } else if (physItems.length === 0) {
+              digitalShare = 1;
+            } else {
+              const digValue = digItems.reduce((s: number, b: any) => s + (slugPriceMap.get(String(b?.slug || "").trim()) || 0), 0);
+              const totalValue = meta.activeBundleItems.reduce((s: number, b: any) => s + (slugPriceMap.get(String(b?.slug || "").trim()) || 0), 0);
+              digitalShare = totalValue > 0 ? digValue / totalValue : digItems.length / meta.activeBundleItems.length;
+            }
+          } else {
+            digitalShare = p.format === ProductFormat.DIGITAL ? 1 : 0;
+          }
+
+          const exemptPart = netLine * (1 - digitalShare);
+          const digitalPart = netLine * digitalShare;
+          const digitalTaxable = digitalPart > 0 ? digitalPart / (1 + DIGITAL_GST_RATE) : 0;
+          const digitalGst = digitalPart - digitalTaxable;
+
+          accTaxable += exemptPart + digitalTaxable;
+          accGst += digitalGst;
+        }
+
+        taxableAmount = Math.round(accTaxable * 100) / 100;
+        gstAmount = Math.round(accGst * 100) / 100;
+        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+      };
+
       // Determine delivery charge from physical products' DB settings
       const firstPhysicalProduct = fetchedProducts.find(
         (p) => p.format === ProductFormat.PHYSICAL || p.format === ProductFormat.HYBRID
@@ -461,10 +546,7 @@ export class ShopService {
 
       if (!hasPhysicalItems) {
         deliveryCharge = 0;
-        taxableAmount = Math.round((taxableSubtotal / (1 + GST_RATE)) * 100) / 100;
-        gstAmount = Math.round((taxableSubtotal - taxableAmount) * 100) / 100;
-        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
-        sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        await computeDomesticGst();
         totalAmount = taxableSubtotal;
       } else if (country === "IN") {
         const baseShipping = subtotal >= 599 ? 0 : (firstPhysicalProduct?.shippingIN ?? 0);
@@ -474,11 +556,7 @@ export class ShopService {
         } else {
           deliveryCharge = baseShipping;
         }
-        // Reverse GST calculation: Price = Taxable + (Taxable * Rate) => Taxable = Price / (1 + Rate)
-        taxableAmount = Math.round((taxableSubtotal / (1 + GST_RATE)) * 100) / 100;
-        gstAmount = Math.round((taxableSubtotal - taxableAmount) * 100) / 100;
-        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
-        sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        await computeDomesticGst();
         totalAmount = taxableSubtotal + deliveryCharge;
       } else if (country === "US") {
         deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
@@ -505,6 +583,14 @@ export class ShopService {
 
       if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE) {
         totalAmount += 299;
+        if (country === "IN" || !hasPhysicalItems) {
+          const addonTaxable = 299 / (1 + DIGITAL_GST_RATE);
+          const addonGst = 299 - addonTaxable;
+          taxableAmount = Math.round((taxableAmount + addonTaxable) * 100) / 100;
+          gstAmount = Math.round((gstAmount + addonGst) * 100) / 100;
+          cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+          sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+        }
       }
 
       // 4. Create payment gateway order — Razorpay for India, PayPal for US/UK
