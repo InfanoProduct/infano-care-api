@@ -143,6 +143,7 @@ model LearnerProfile {
   journalEntries   LearnerJournalEntry[]
   ebookStates      EbookReaderState[]
   ebookBadges      EbookBadgeAward[]
+  certificates     LearnerCertificate[]
 
   @@index([parentId])
 }
@@ -1470,6 +1471,25 @@ model Course {
   chapters          CourseChapter[]
   checkins          CourseCheckin[]
   enrollments       CourseEnrollment[]
+  certificates      LearnerCertificate[]
+}
+
+model LearnerCertificate {
+  id              String         @id @default(uuid())
+  certificateCode String         @unique
+  learnerId       String
+  courseId        String
+  recipientName   String
+  courseTitle     String
+  score           Int?
+  issuedAt        DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  learner         LearnerProfile @relation(fields: [learnerId], references: [id], onDelete: Cascade)
+  course          Course         @relation(fields: [courseId], references: [id], onDelete: Cascade)
+
+  @@unique([learnerId, courseId])
+  @@index([learnerId])
+  @@index([certificateCode])
 }
 
 model CourseEnrollment {
