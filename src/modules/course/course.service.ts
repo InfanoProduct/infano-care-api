@@ -536,7 +536,6 @@ export class CourseService {
       where: { learnerId_lessonId: { learnerId, lessonId } },
     });
     const steps = new Set<string>(existingProgress?.stepsDone || []);
-    steps.add("watch"); // ensure prerequisite step is reflected if completed via review
     steps.add("play");
 
     const progress = await prisma.learnerLessonProgress.upsert({
@@ -545,7 +544,7 @@ export class CourseService {
       create: {
         learnerId,
         lessonId,
-        watchPercent: 100,
+        watchPercent: 0,
         stepsDone: Array.from(steps),
       },
     });
@@ -636,21 +635,23 @@ export class CourseService {
     steps.add("reflect");
 
     const wasAlreadyCompleted = Boolean(existing?.completedAt);
+    const hasAllSteps = ["watch", "play", "discover", "reflect"].every((s) => steps.has(s));
+    const isNowCompleted = wasAlreadyCompleted || hasAllSteps;
 
     const progress = await prisma.learnerLessonProgress.upsert({
       where: { learnerId_lessonId: { learnerId, lessonId } },
       update: {
         stepsDone: Array.from(steps),
         reflectAnswers: payload.quickCheckAnswers || {},
-        completedAt: existing?.completedAt || new Date(),
+        ...(isNowCompleted ? { completedAt: existing?.completedAt || new Date() } : {}),
       },
       create: {
         learnerId,
         lessonId,
-        watchPercent: 100,
+        watchPercent: 0,
         stepsDone: Array.from(steps),
         reflectAnswers: payload.quickCheckAnswers || {},
-        completedAt: new Date(),
+        completedAt: hasAllSteps ? new Date() : null,
       },
     });
 
@@ -683,11 +684,15 @@ export class CourseService {
 
     let petalsAwarded = 0;
     petalsAwarded += await awardPetalsOnce(learnerId, "lesson_step_completed", 10, `${lessonId}:reflect`);
-    petalsAwarded += await awardPetalsOnce(learnerId, "lesson_completed", 20, lessonId);
+    if (isNowCompleted) {
+      petalsAwarded += await awardPetalsOnce(learnerId, "lesson_completed", 20, lessonId);
+    }
 
-    // Update learner completedLessons & flowersCount
+    // Update learner completedLessons & flowersCount only when all lesson steps are completed
     const completedSet = new Set<string>(learner.completedLessons || []);
-    completedSet.add(lessonId);
+    if (isNowCompleted) {
+      completedSet.add(lessonId);
+    }
     const updatedCompleted = Array.from(completedSet);
 
     await prisma.learnerProfile.update({
@@ -709,7 +714,27 @@ export class CourseService {
     }
     if (updatedCompleted.length >= 8) {
       const b = await awardBadgeOnce(learnerId, "badge-half-garden");
-      if (b) badgesEarned.push(b);
+      if (b) {
+        badgesEarned.push(b);
+        // Send E12 Halfway Milestone email once when half-garden badge is newly earned
+        Promise.resolve().then(async () => {
+          const parent = await prisma.user.findUnique({
+            where: { id: parentUserId },
+            select: { email: true, username: true, profile: { select: { displayName: true } } },
+          });
+          if (!parent?.email) return;
+          const { sendHalfwayMilestoneEmail } = await import("../../common/services/email.service.js");
+          await sendHalfwayMilestoneEmail(parent.email, {
+            parent_name: parent.profile?.displayName || parent.username || "Parent",
+            child_name: learner.name,
+            course_title: "GirlHood: HerNext",
+            units_done: updatedCompleted.length,
+            units_total: 15,
+            progress_pct: Math.min(100, Math.round((updatedCompleted.length / 15) * 100)),
+            dashboard_link: "https://infano.care/dashboard/courses",
+          });
+        }).catch(() => {});
+      }
     }
     if (updatedCompleted.length >= 15) {
       const b = await awardBadgeOnce(learnerId, "badge-full-bloom");
@@ -744,6 +769,13 @@ export class CourseService {
     let lastAttempt = null;
     if (learnerId && parentUserId) {
       await assertLearnerOwnership(learnerId, parentUserId);
+      const state = await this.getLearnerState(learnerId, parentUserId);
+      if (checkinId === "bloom-challenge" && !state.bloomChallengeUnlocked) {
+        throw new AppError("Pass all 4 chapter check-ins to unlock The Bloom Challenge.", 403);
+      }
+      if (checkinId !== "bloom-challenge" && !state.readyCheckins.includes(checkinId)) {
+        throw new AppError("Complete all lessons in this chapter to unlock the check-in.", 403);
+      }
       lastAttempt = await prisma.learnerCheckinAttempt.findFirst({
         where: { learnerId, checkinId },
         orderBy: { createdAt: "desc" },
@@ -762,6 +794,14 @@ export class CourseService {
     await ensureCourseSeeded();
     await assertLearnerOwnership(learnerId, parentUserId);
     await this.assertCourseAccess(parentUserId, "Please enroll in HerNext to submit chapter check-ins.");
+
+    const state = await this.getLearnerState(learnerId, parentUserId);
+    if (checkinId === "bloom-challenge" && !state.bloomChallengeUnlocked) {
+      throw new AppError("Pass all 4 chapter check-ins to unlock The Bloom Challenge.", 403);
+    }
+    if (checkinId !== "bloom-challenge" && !state.readyCheckins.includes(checkinId)) {
+      throw new AppError("Complete all lessons in this chapter to unlock the check-in.", 403);
+    }
 
     const checkin = await prisma.courseCheckin.findUnique({
       where: { id: checkinId },
@@ -1531,6 +1571,134 @@ export class CourseService {
         course: { select: { id: true, title: true } },
       },
     });
+  }
+
+  static async getCertificateStatus(learnerId: string, parentUserId: string) {
+    const state = await this.getLearnerState(learnerId, parentUserId);
+    const course = await prisma.course.findUnique({
+      where: { id: COURSE_ID },
+      select: { id: true, title: true, certificateConfig: true },
+    });
+
+    const existing = await prisma.learnerCertificate.findUnique({
+      where: { learnerId_courseId: { learnerId, courseId: COURSE_ID } },
+    });
+
+    const passedCheckins: string[] = state.passedCheckins || [];
+    const requiredCheckins = ["checkin-ch1", "checkin-ch2", "checkin-ch3", "checkin-ch4"];
+    const passedChapters = requiredCheckins.filter((id) => passedCheckins.includes(id));
+    const bloomChallengePassed = passedCheckins.includes("bloom-challenge");
+
+    return {
+      eligible: Boolean(state.certificateUnlocked),
+      claimed: Boolean(existing),
+      certificate: existing,
+      defaultName: state.learner?.name || "HerNext Graduate",
+      courseTitle: course?.title || "GirlHood: HerNext",
+      progress: {
+        passedChapterCheckins: passedChapters,
+        totalChapterCheckins: requiredCheckins.length,
+        bloomChallengeUnlocked: Boolean(state.bloomChallengeUnlocked),
+        bloomChallengePassed,
+        bestBloomScore: state.bestCheckinScores?.["bloom-challenge"] ?? null,
+        completedLessonsCount: state.completedLessons?.length || 0,
+      },
+    };
+  }
+
+  static async claimCertificate(learnerId: string, parentUserId: string, rawName: string) {
+    const status = await this.getCertificateStatus(learnerId, parentUserId);
+
+    if (status.claimed && status.certificate) {
+      throw new AppError("Certificate has already been generated and locked.", 409);
+    }
+
+    if (!status.eligible) {
+      throw new AppError(
+        "Complete all 4 chapter check-ins and pass The Bloom Challenge to unlock your certificate.",
+        403
+      );
+    }
+
+    const recipientName = String(rawName || "").trim().replace(/\s+/g, " ");
+    if (recipientName.length < 2 || recipientName.length > 60) {
+      throw new AppError("Please enter a valid name between 2 and 60 characters.", 400);
+    }
+
+    const year = new Date().getFullYear();
+    let certificateCode = "";
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const rand = Math.random().toString(16).slice(2, 8).toUpperCase().padEnd(6, "0");
+      const candidate = `INF-CERT-${year}-${rand}`;
+      const taken = await prisma.learnerCertificate.findUnique({ where: { certificateCode: candidate } });
+      if (!taken) {
+        certificateCode = candidate;
+        break;
+      }
+    }
+    if (!certificateCode) {
+      throw new AppError("Could not generate a unique certificate code. Please try again.", 500);
+    }
+
+    const certificate = await prisma.learnerCertificate.create({
+      data: {
+        certificateCode,
+        learnerId,
+        courseId: COURSE_ID,
+        recipientName,
+        courseTitle: status.courseTitle,
+        score: status.progress.bestBloomScore,
+      },
+    });
+
+    // Send E13 Certificate Earned email (non-blocking)
+    Promise.resolve().then(async () => {
+      const parent = await prisma.user.findUnique({
+        where: { id: parentUserId },
+        select: { email: true },
+      });
+      if (!parent?.email) return;
+      const { sendCertificateEarnedEmail } = await import("../../common/services/email.service.js");
+      await sendCertificateEarnedEmail(parent.email, {
+        child_name: status.defaultName || recipientName,
+        recipient_name: recipientName,
+        course_title: status.courseTitle,
+        certificate_code: certificateCode,
+        certificate_link: "https://infano.care/dashboard/courses/certificate",
+        verify_link: `https://infano.care/verify/${certificateCode}`,
+      });
+    }).catch(() => {});
+
+    return {
+      claimed: true,
+      certificate,
+    };
+  }
+
+  static async verifyCertificatePublic(rawCode: string) {
+    const code = String(rawCode || "").trim().toUpperCase();
+    if (!code) {
+      throw new AppError("Certificate code is required.", 400);
+    }
+
+    const cert = await prisma.learnerCertificate.findUnique({
+      where: { certificateCode: code },
+      select: {
+        certificateCode: true,
+        recipientName: true,
+        courseTitle: true,
+        issuedAt: true,
+      },
+    });
+
+    if (!cert) {
+      return { valid: false, certificate: null };
+    }
+
+    return {
+      valid: true,
+      certificate: cert,
+    };
   }
 }
 

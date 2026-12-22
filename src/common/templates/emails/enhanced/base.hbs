@@ -1,254 +1,124 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
+  <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <meta name="supported-color-schemes" content="light dark">
   <title>{{subject}}</title>
   <style>
-    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Poppins:wght@500;600;700;850&display=swap');
-    
-    body {
-      margin: 0;
-      padding: 0;
-      font-family: 'Inter', system-ui, -apple-system, sans-serif;
-      background-color: #F8F6FC; /* Extremely soft lavender-tinted background */
-      color: #374151; /* Tailored charcoal color for better readability */
-      -webkit-font-smoothing: antialiased;
+    @import url('https://fonts.googleapis.com/css2?family=Baloo+2:wght@700;800&family=Noto+Sans:wght@400;600;700;800&display=swap');
+    body, table, td, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+    table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+    img { -ms-interpolation-mode: bicubic; border: 0; height: auto; line-height: 100%; outline: none; text-decoration: none; }
+    body { margin: 0 !important; padding: 0 !important; width: 100% !important; background-color: #F3EEEA; font-family: 'Noto Sans', Arial, Helvetica, sans-serif; color: #2E2240; }
+    a { color: #A8365A; }
+    a:hover { color: #7E2442; }
+    @media screen and (max-width: 620px) {
+      .em-wrap { width: 100% !important; border-radius: 18px !important; }
+      .em-pad { padding: 20px !important; }
+      .em-btn { width: 100% !important; display: block !important; box-sizing: border-box !important; text-align: center !important; }
     }
-    table {
-      border-spacing: 0;
-      border-collapse: collapse;
-    }
-    .wrapper {
-      width: 100%;
-      background-color: #F8F6FC;
-      padding: 40px 0;
-    }
-    .container {
-      max-width: 600px;
-      margin: 0 auto;
-      background-color: #FFFFFF;
-      border: 1px solid #EAE3EC;
-      border-radius: 16px; /* Smooth rounded corners */
-      box-shadow: 0 10px 25px -5px rgba(156, 39, 176, 0.05), 0 8px 10px -6px rgba(156, 39, 176, 0.03);
-      overflow: hidden;
-    }
-    /* Brand Gradient Accent Line */
-    .brand-accent {
-      height: 6px;
-      background: linear-gradient(90deg, #9C27B0 0%, #E91E63 50%, #FF2E93 100%);
-      width: 100%;
-    }
-    .header {
-      text-align: center; /* Centered logo for a balanced, premium feel */
-      padding: 35px 40px 25px;
-      background-color: #FFFFFF;
-    }
-    .header img {
-      height: 40px;
-      width: auto;
-      display: inline-block;
-    }
-    .preheader {
-      display: none;
-      max-height: 0px;
-      overflow: hidden;
-    }
-    .content {
-      padding: 0 40px 40px;
-      font-size: 15px;
-      line-height: 1.6;
-      color: #4B5563;
-    }
-    .button {
-      display: inline-block;
-      padding: 14px 30px;
-      background: linear-gradient(135deg, #9C27B0 0%, #7B1FA2 100%); /* Interactive gradient purple */
-      color: #FFFFFF !important;
-      text-decoration: none;
-      font-weight: 600;
-      font-size: 15px;
-      text-align: center;
-      border-radius: 9999px; /* Pill-shaped button for modern app styling */
-      box-shadow: 0 4px 10px rgba(156, 39, 176, 0.25);
-      transition: all 0.2s ease;
-    }
-    .button:hover {
-      box-shadow: 0 6px 15px rgba(156, 39, 176, 0.35);
-    }
-    /* ── Delivery Progress Tracker ─────────────────────────────────────── */
-    .tracker-table {
-      width: 100%;
-      border-collapse: collapse;
-      margin: 20px 0 10px;
-    }
-    .tracker-td {
-      width: 33.33%;
-      text-align: center;
-      vertical-align: middle;
-      padding: 0;
-    }
-    /* Circle wrapper — holds the circle and positions the line */
-    .tracker-icon-wrap {
-      display: inline-block;
-      position: relative;
-      width: 100%;
-    }
-    /* Horizontal connecting line drawn with border-bottom on a pseudo-element.
-       We use a nested table approach: left-half, circle, right-half so the
-       line only spans between circles, not outside the first/last. */
-    .tracker-line-left,
-    .tracker-line-right {
-      display: inline-block;
-      vertical-align: middle;
-      height: 3px;
-      width: calc(50% - 22px); /* 22px = half circle width (44px / 2) */
-      background-color: #E9D5FF;
-    }
-    .tracker-line-left.completed,
-    .tracker-line-right.completed {
-      background: linear-gradient(90deg, #9C27B0 0%, #E91E63 100%);
-    }
-    .tracker-circle {
-      width: 44px;
-      height: 44px;
-      border-radius: 50%;
-      background-color: #F3E8FF;
-      display: inline-block;
-      vertical-align: middle;
-      position: relative;
-      z-index: 2;
-      border: 2px solid #FFFFFF;
-      box-shadow: 0 2px 5px rgba(0,0,0,0.07);
-    }
-    .tracker-circle img {
-      width: 20px;
-      height: 20px;
-      display: block;
-      margin: 12px auto 0;
-    }
-    .tracker-circle.completed {
-      background: linear-gradient(135deg, #9C27B0 0%, #7B1FA2 100%);
-      box-shadow: 0 2px 8px rgba(156, 39, 176, 0.25);
-    }
-    .tracker-circle.current {
-      background: linear-gradient(135deg, #E91E63 0%, #D81B60 100%);
-      box-shadow: 0 0 0 4px rgba(233, 30, 99, 0.18);
-    }
-    .tracker-label {
-      font-size: 12px;
-      color: #6B7280;
-      margin-top: 8px;
-      display: block;
-      font-weight: 500;
-      text-align: center;
-    }
-    .tracker-label.completed { color: #7B1FA2; font-weight: 600; }
-    .tracker-label.current   { color: #E91E63; font-weight: 600; }
-    .footer {
-      text-align: center; /* Centered footer for standard layout balance */
-      padding: 35px 40px;
-      font-size: 13px;
-      color: #6B7280;
-      background-color: #FAF9FB;
-      border-top: 1px solid #F3E8FF;
-      line-height: 1.6;
-    }
-    .footer a {
-      color: #9C27B0;
-      text-decoration: none;
-      font-weight: 500;
-    }
-    .footer a:hover {
-      text-decoration: underline;
-    }
-    .help-section {
-      margin-top: 35px;
-      padding-top: 20px;
-      border-top: 1px dashed #E5E7EB;
-      font-size: 14px;
-      color: #6B7280;
-      text-align: center;
-    }
-    .help-section a {
-      color: #9C27B0;
-      text-decoration: none;
-      font-weight: 600;
-    }
-    .help-section a:hover {
-      text-decoration: underline;
-    }
-    @media only screen and (max-width: 600px) {
-      .container {
-        width: 100% !important;
-        border-radius: 0 !important;
-        border-left: 0 !important;
-        border-right: 0 !important;
-      }
-      .header {
-        padding: 25px 20px 15px !important;
-      }
-      .content, .footer {
-        padding: 20px !important;
-      }
-      .mobile-block {
-        display: block !important;
-        width: 100% !important;
-        box-sizing: border-box !important;
-      }
-      .mobile-pt-15 {
-        padding-top: 15px !important;
-      }
-      .mobile-pl-0 {
-        padding-left: 0 !important;
-      }
-      .mobile-pr-0 {
-        padding-right: 0 !important;
-      }
-      .tracker-label {
-        font-size: 10px !important;
-      }
-      .tracker-circle {
-        width: 34px !important;
-        height: 34px !important;
-      }
-      .tracker-circle img {
-        width: 15px !important;
-        height: 15px !important;
-        margin: 10px auto 0 !important;
-      }
-      .tracker-line-left,
-      .tracker-line-right {
-        width: calc(50% - 19px) !important;
-      }
+    @media (prefers-color-scheme: dark) {
+      body, .em-outer { background-color: #121016 !important; color: #F4EEF8 !important; }
+      .em-card { background-color: #1F1A26 !important; border-color: #342C3E !important; }
+      .em-ink { color: #F4EEF8 !important; }
+      .em-sub { color: #C2B6CC !important; }
+      .em-line { border-color: #342C3E !important; }
+      .em-soft { background-color: #2A2333 !important; border-color: #342C3E !important; }
+      .em-hero { background-color: #2A2333 !important; }
+      .em-accent { color: #F49AB9 !important; }
+      .em-btn-pri { background-color: #C8B6F5 !important; color: #1F1A26 !important; }
     }
   </style>
 </head>
-<body>
-  <div class="wrapper">
-    <div class="container">
-      <div class="brand-accent"></div>
-      <div class="header">
-        <img src="https://api.infano.care/uploads/assets/infano-logo-for-light-bg.png" alt="Infano Care Logo">
-      </div>
-      <div class="preheader">
-        {{preheaderText}}
-      </div>
-      
-      {{{body}}}
-      
-      <div class="footer">
-        <img src="https://api.infano.care/uploads/assets/infano-logo-for-light-bg.png" alt="Infano Care Logo" style="height: 24px; margin-bottom: 12px; opacity: 0.6; display: inline-block;">
-        <p style="margin: 0 0 6px 0; font-weight: 600; color: #4B5563;">Infano.Care</p>
-        <p style="margin: 0 0 15px 0; font-size: 12px; color: #9CA3AF;">Empowering adolescent girls, one family at a time.</p>
-        <p style="margin: 0; font-size: 12px;">
-          <a href="https://infano.care/about">About Us</a> &nbsp;&bull;&nbsp; 
-          <a href="https://infano.care/contact">Contact</a> &nbsp;&bull;&nbsp; 
-          <a href="https://infano.care/legal#privacy">Privacy Policy</a>
-        </p>
-        <p style="margin: 15px 0 0 0; font-size: 11px; color: #9CA3AF;">&copy; 2026 Infano Care. All rights reserved.</p>
-      </div>
-    </div>
+<body class="em-outer" style="margin:0; padding:0; background-color:#F3EEEA; font-family:'Noto Sans', Arial, Helvetica, sans-serif; color:#2E2240;">
+  <!-- Preheader -->
+  <div style="display:none; max-height:0; overflow:hidden; mso-hide:all; font-size:1px; line-height:1px; color:#F3EEEA; opacity:0;">
+    {{preheaderText}}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;
   </div>
+
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-outer" style="background-color:#F3EEEA; width:100%;">
+    <tr>
+      <td align="center" style="padding:24px 12px;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" class="em-wrap em-card" style="width:600px; max-width:600px; background-color:#FFFFFF; border-radius:22px; overflow:hidden; box-shadow:0 10px 30px rgba(46,34,64,0.08); border-collapse:separate;">
+          <!-- Brand Header -->
+          <tr>
+            <td class="em-pad em-line" style="padding:18px 36px; border-bottom:1px solid #EFE6EA;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td align="left" valign="middle">
+                    <a href="https://infano.care" style="text-decoration:none; display:inline-block;">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                        <tr>
+                          <td valign="middle" style="padding-right:8px;">
+                            <svg width="26" height="26" viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" style="display:block;">
+                              <g transform="translate(20 20)">
+                                <ellipse rx="6" ry="11" cy="-8" fill="#F4A3B4"></ellipse>
+                                <ellipse rx="6" ry="11" cy="-8" fill="#E3DAF5" transform="rotate(72)"></ellipse>
+                                <ellipse rx="6" ry="11" cy="-8" fill="#D4EFE4" transform="rotate(144)"></ellipse>
+                                <ellipse rx="6" ry="11" cy="-8" fill="#FFE3CC" transform="rotate(216)"></ellipse>
+                                <ellipse rx="6" ry="11" cy="-8" fill="#D8ECF8" transform="rotate(288)"></ellipse>
+                                <circle r="5" fill="#E8738A"></circle>
+                              </g>
+                            </svg>
+                          </td>
+                          <td valign="middle" class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:22px; line-height:1; color:#2E2240;">
+                            infano
+                          </td>
+                        </tr>
+                      </table>
+                    </a>
+                  </td>
+                  <td align="right" valign="middle" class="em-sub" style="font-size:12px; font-weight:700; color:#5E5168; letter-spacing:0.02em;">
+                    infano.care
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Main Body -->
+          <tr>
+            <td class="em-pad" style="padding:32px 36px 24px 36px;">
+              {{{body}}}
+            </td>
+          </tr>
+
+          <!-- Help Box -->
+          <tr>
+            <td class="em-pad" style="padding:0 36px 24px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:14px;">
+                <tr>
+                  <td class="em-sub" style="padding:14px 16px; font-size:14px; line-height:1.5; color:#5E5168;">
+                    Questions? Reply to this email, WhatsApp us on <strong class="em-ink" style="color:#2E2240;">+91 93802 28388</strong>, or visit our <a href="https://infano.care/contact" class="em-accent" style="color:#A8365A; font-weight:700; text-decoration:underline;">Help centre</a>. Mon&ndash;Sat, 10 am&ndash;7 pm.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+
+          <!-- Footer -->
+          <tr>
+            <td class="em-pad em-line" style="padding:0 36px 28px 36px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #EFE6EA;">
+                <tr>
+                  <td class="em-sub" style="padding-top:16px; font-size:12.5px; line-height:1.6; color:#5E5168;">
+                    <div>You&rsquo;re getting this because of your order or account with Infano. It&rsquo;s a service email, so it has no offers in it.</div>
+                    <div style="margin-top:6px;">BerryBird Technologies Private Limited &middot; Koramangala, Bengaluru, India</div>
+                    <div style="margin-top:8px;">
+                      <a href="https://infano.care/contact" class="em-sub" style="color:#5E5168; text-decoration:underline; margin-right:14px;">Help centre</a>
+                      <a href="https://infano.care/legal" class="em-sub" style="color:#5E5168; text-decoration:underline; margin-right:14px;">Privacy &amp; Legal</a>
+                      <a href="https://infano.care/safety" class="em-sub" style="color:#5E5168; text-decoration:underline;">Safety promise</a>
+                    </div>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
 </body>
 </html>

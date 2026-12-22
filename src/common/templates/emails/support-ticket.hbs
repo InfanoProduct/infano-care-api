@@ -1,12 +1,26 @@
-<h2 style="font-size: 20px; font-weight: 700; color: #111827; margin: 0 0 12px 0;">Infano Support</h2>
-<p style="font-size: 15px; color: #374151; line-height: 1.6; margin: 0 0 12px 0;">Hi {{customer_name}},</p>
-<p style="font-size: 15px; color: #4B5563; line-height: 1.6; margin: 0 0 16px 0;">{{intro_text}}</p>
-{{#if extra_body}}
-<div style="background: #F6F0FC; border: 1px solid #EAE3EC; border-radius: 10px; padding: 14px 16px; margin: 14px 0; font-size: 14px; color: #374151;">
-  {{extra_body}}
-</div>
-{{/if}}
-<p style="font-size: 13px; color: #6E5B7A; margin-top: 20px;">
-  Ticket Reference: <strong>{{ticket_code}}</strong><br/>
-  Track anytime at <a href="https://infano.care/contact" style="color: #7B1FA2;">infano.care/contact</a> or in your Parent Space Help Centre.
+<!-- Hero Card (Support Ticket) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#EEE8FB; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">SUPPORT DESK</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:26px; line-height:1.2; margin-top:4px; color:#2E2240;">Hi {{customer_name}}, we&rsquo;ve got your message</div>
+      <div class="em-sub" style="font-size:14px; margin-top:6px; color:#5E5168;">Ticket ID: <strong class="em-ink" style="font-family:'Courier New', monospace; color:#2E2240;">{{ticket_code}}</strong></div>
+    </td>
+  </tr>
+</table>
+
+<!-- Ticket Content Card -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:16px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:18px; font-size:15px; line-height:1.6; color:#2E2240;" class="em-ink">
+      <div>{{intro_text}}</div>
+      {{#if extra_body}}
+      <div class="em-line" style="margin-top:12px; padding-top:12px; border-top:1px solid #EFE6EA; color:#5E5168;">{{extra_body}}</div>
+      {{/if}}
+    </td>
+  </tr>
+</table>
+
+<p class="em-sub" style="font-size:14px; line-height:1.5; color:#5E5168; margin:0;">
+  A real person from our team will follow up shortly. You can reply directly to this email anytime with your ticket code <strong class="em-ink" style="color:#2E2240;">{{ticket_code}}</strong>.
 </p>
