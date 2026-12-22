@@ -40,8 +40,8 @@ export const EMAIL_TEST_SCENARIOS: EmailTestScenario[] = [
         full_address: "42, 4th Cross, Koramangala, Bengaluru, Karnataka 560034",
       },
       order_items: [
-        { title: "The Awkward Age Book (Paperback)", quantity: 1, unit_price: "₹499", price: "₹499" },
-        { title: "The Awkward Age Workbook (Paperback)", quantity: 1, unit_price: "₹349", price: "₹349" },
+        { title: "The Awkward Age Book (Paperback)", quantity: 1, unit_price: "₹499", price: "₹499", image_url: "https://infano.care/all-products-template/img/cover-aa.webp" },
+        { title: "The Awkward Age Workbook (Paperback)", quantity: 1, unit_price: "₹349", price: "₹349", image_url: "https://infano.care/Products/workbook.png" },
       ],
     },
   },
@@ -66,7 +66,7 @@ export const EMAIL_TEST_SCENARIOS: EmailTestScenario[] = [
       total: "₹499",
       view_order_url: "https://infano.care/dashboard/courses",
       order_items: [
-        { title: "Girlhood: HerNext (Foundation)", quantity: 1, unit_price: "₹499", price: "₹499" },
+        { title: "Girlhood: HerNext (Foundation)", quantity: 1, unit_price: "₹499", price: "₹499", image_url: "https://infano.care/all-products-template/img/hernext-course.png" },
       ],
     },
   },
@@ -89,8 +89,8 @@ export const EMAIL_TEST_SCENARIOS: EmailTestScenario[] = [
         full_address: "42, 4th Cross, Koramangala, Bengaluru, Karnataka 560034",
       },
       order_items: [
-        { title: "The Awkward Age Book (Paperback)", quantity: 1 },
-        { title: "The Awkward Age Workbook (Paperback)", quantity: 1 },
+        { title: "The Awkward Age Book (Paperback)", quantity: 1, image_url: "https://infano.care/all-products-template/img/cover-aa.webp" },
+        { title: "The Awkward Age Workbook (Paperback)", quantity: 1, image_url: "https://infano.care/Products/workbook.png" },
       ],
     },
   },
@@ -107,8 +107,8 @@ export const EMAIL_TEST_SCENARIOS: EmailTestScenario[] = [
       order_id: "INF-20261222",
       explore_url: "https://infano.care/all-products",
       order_items: [
-        { title: "The Awkward Age Book (Paperback)", quantity: 1 },
-        { title: "The Awkward Age Workbook (Paperback)", quantity: 1 },
+        { title: "The Awkward Age Book (Paperback)", quantity: 1, image_url: "https://infano.care/all-products-template/img/cover-aa.webp" },
+        { title: "The Awkward Age Workbook (Paperback)", quantity: 1, image_url: "https://infano.care/Products/workbook.png" },
       ],
     },
   },
@@ -198,7 +198,7 @@ export const EMAIL_TEST_SCENARIOS: EmailTestScenario[] = [
       cart_link: "https://infano.care/checkout",
       unsubscribe_url: "https://infano.care/unsubscribe",
       cart_items: [
-        { title: "Paperback Reader Bundle", quantity: 1, price: "₹799" },
+        { title: "Paperback Reader Bundle", quantity: 1, price: "₹799", image_url: "https://infano.care/Products/book+workbook.png" },
       ],
     },
   },
