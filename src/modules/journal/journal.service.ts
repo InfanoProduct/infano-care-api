@@ -260,7 +260,15 @@ export class JournalService {
       prisma.journalEntry.count({ where }),
     ]);
 
-    return { entries, total, page, limit, pages: Math.ceil(total / limit) };
+    const now = new Date();
+    const safeEntries = entries.map((entry: any) => {
+      if (entry.isSealedTimeCapsule && entry.capsuleRevealDate && new Date(entry.capsuleRevealDate) > now) {
+        return { ...entry, content: "", isLocked: true };
+      }
+      return entry;
+    });
+
+    return { entries: safeEntries, total, page, limit, pages: Math.ceil(total / limit) };
   }
 
   static async getEntry(userId: string, id: string) {
@@ -269,6 +277,9 @@ export class JournalService {
       include: { prompt: true },
     });
     if (!entry) throw new AppError("Entry not found", 404);
+    if (entry.isSealedTimeCapsule && entry.capsuleRevealDate && new Date(entry.capsuleRevealDate) > new Date()) {
+      return { ...entry, content: "", isLocked: true };
+    }
     return entry;
   }
 

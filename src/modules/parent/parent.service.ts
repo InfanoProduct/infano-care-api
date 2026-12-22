@@ -5,6 +5,7 @@ import { env } from "../../config/env.js";
 import crypto from "crypto";
 import { FirebaseService } from "../../common/services/firebase.service.js";
 import { smsProvider } from "../auth/sms.service.js";
+import { AppError } from "../../common/middleware/errorHandler.js";
 
 const razorpay = new Razorpay({
   key_id: env.RAZORPAY_KEY_ID || "rzp_test_mock",
@@ -178,8 +179,8 @@ export class ParentService {
     // 1. Try finding learner profile directly under parent
     let learner = await prisma.learnerProfile.findFirst({
       where: {
+        id: teenIdOrLearnerId,
         parentId,
-        OR: [{ id: teenIdOrLearnerId }, { parentId }]
       }
     });
 
@@ -697,15 +698,13 @@ export class ParentService {
 
     const basePrice = expert.profile?.consultationPrice || 500;
     const resolvedCurrency = (currency || "INR").toUpperCase();
-    let finalPrice = amount;
-    if (!finalPrice) {
-      if (resolvedCurrency === "USD") {
-        finalPrice = Math.round((basePrice / 83) * 100) / 100;
-      } else if (resolvedCurrency === "GBP") {
-        finalPrice = Math.round((basePrice / 105) * 100) / 100;
-      } else {
-        finalPrice = basePrice;
-      }
+    let finalPrice: number;
+    if (resolvedCurrency === "USD") {
+      finalPrice = Math.round((basePrice / 83) * 100) / 100;
+    } else if (resolvedCurrency === "GBP") {
+      finalPrice = Math.round((basePrice / 105) * 100) / 100;
+    } else {
+      finalPrice = basePrice;
     }
     
     const options = {
@@ -740,16 +739,27 @@ export class ParentService {
     expertId: string,
     scheduledAt: Date
   }) {
-    if (env.RAZORPAY_KEY_SECRET) {
-      const body = data.razorpayOrderId + "|" + data.razorpayPaymentId;
-      const expectedSignature = crypto
-        .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
-        .update(body)
-        .digest("hex");
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw new AppError("Payment verification is temporarily unavailable.", 500);
+    }
+    const body = data.razorpayOrderId + "|" + data.razorpayPaymentId;
+    const expectedSignature = crypto
+      .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
+      .update(body)
+      .digest("hex");
 
-      if (expectedSignature !== data.razorpaySignature) {
-        throw new Error("Payment verification failed: Invalid signature");
-      }
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(data.razorpaySignature || ""), "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      throw new AppError("Payment verification failed: Invalid signature", 400);
+    }
+
+    const existingBooking = await prisma.expertSessionSchedule.findFirst({
+      where: { razorpayPaymentId: data.razorpayPaymentId },
+      select: { id: true },
+    });
+    if (existingBooking) {
+      throw new AppError("This payment ID has already been used for a booking.", 409);
     }
 
     // Determine teenId if the user is a parent booking for teen
@@ -1405,15 +1415,13 @@ export class ParentService {
 
     const basePrice = expert.profile?.consultationPrice || 500;
     const resolvedCurrency = (data.currency || "INR").toUpperCase();
-    let finalPrice = data.amount;
-    if (!finalPrice) {
-      if (resolvedCurrency === "USD") {
-        finalPrice = Math.round((basePrice / 83) * 100) / 100;
-      } else if (resolvedCurrency === "GBP") {
-        finalPrice = Math.round((basePrice / 105) * 100) / 100;
-      } else {
-        finalPrice = basePrice;
-      }
+    let finalPrice: number;
+    if (resolvedCurrency === "USD") {
+      finalPrice = Math.round((basePrice / 83) * 100) / 100;
+    } else if (resolvedCurrency === "GBP") {
+      finalPrice = Math.round((basePrice / 105) * 100) / 100;
+    } else {
+      finalPrice = basePrice;
     }
     
     const options = {

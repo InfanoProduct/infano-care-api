@@ -11,9 +11,10 @@ export class TrackerService {
    */
   static async logDaily(userId: string, data: any) {
     const { date, noteText, ...details } = data;
-    const d = new Date(date);
-    if (d.getUTCHours() >= 12) d.setUTCDate(d.getUTCDate() + 1);
-    const logDate = new Date(d.toISOString().split('T')[0] + 'T00:00:00.000Z');
+    const dateStr = typeof date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(date)
+      ? date
+      : new Date(date).toISOString().split("T")[0];
+    const logDate = new Date(dateStr + "T00:00:00.000Z");
 
     console.log(`[Tracker] Logging daily for User: ${userId}, Date: ${logDate.toISOString()}`);
     console.log(`[Tracker] Details: ${JSON.stringify(details, null, 2)}`);

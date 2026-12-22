@@ -143,18 +143,19 @@ export class GamificationService {
     if (amount <= 0) throw new AppError("Invalid coin amount", 400);
 
     return await prisma.$transaction(async (tx) => {
-      const level = await tx.userLevel.findUnique({ where: { userId } });
-      if (!level || level.coinsBalance < amount) {
-        throw new AppError(`Insufficient coins balance. Required: ${amount}, Available: ${level?.coinsBalance || 0}`, 400);
-      }
-
-      // 1. Deduct coins balance
-      const updatedLevel = await tx.userLevel.update({
-        where: { userId },
+      // Atomic conditional decrement to prevent negative balance under concurrent requests
+      const deducted = await tx.userLevel.updateMany({
+        where: { userId, coinsBalance: { gte: amount } },
         data: {
           coinsBalance: { decrement: amount },
         },
       });
+      if (deducted.count !== 1) {
+        const current = await tx.userLevel.findUnique({ where: { userId }, select: { coinsBalance: true } });
+        throw new AppError(`Insufficient coins balance. Required: ${amount}, Available: ${current?.coinsBalance || 0}`, 400);
+      }
+      const updatedLevel = await tx.userLevel.findUnique({ where: { userId } });
+      const newBalance = updatedLevel?.coinsBalance ?? 0;
 
       // 2. Record negative coin ledger transaction
       await tx.coinLedger.create({
@@ -177,10 +178,10 @@ export class GamificationService {
       // 4. Sync profile
       await tx.profile.update({
         where: { userId },
-        data: { totalCoins: updatedLevel.coinsBalance },
+        data: { totalCoins: newBalance },
       });
 
-      return { success: true, coinsBalance: updatedLevel.coinsBalance, inventory };
+      return { success: true, coinsBalance: newBalance, inventory };
     });
   }
 

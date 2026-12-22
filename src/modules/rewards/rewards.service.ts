@@ -825,28 +825,31 @@ export class RewardsService {
       throw new AppError("This gift code has already been redeemed or expired.", 400);
     }
 
-    await prisma.$transaction(async (tx) => {
-      await tx.giftCode.update({
-        where: { id: gift.id },
-        data: {
-          status: "REDEEMED",
-          redeemedByUserId: userId,
-          redeemedAt: new Date(),
-        },
-      });
+        await prisma.$transaction(async (tx) => {
+          const claim = await tx.giftCode.updateMany({
+            where: { id: gift.id, status: "ACTIVE" },
+            data: {
+              status: "REDEEMED",
+              redeemedByUserId: userId,
+              redeemedAt: new Date(),
+            },
+          });
+          if (claim.count !== 1) {
+            throw new AppError("This gift code has already been redeemed or expired.", 400);
+          }
 
-      for (const offeringKey of gift.offeringKeys) {
-        await tx.childEntitlement.upsert({
-          where: { childId_offeringKey: { childId: child.id, offeringKey } },
-          update: { status: "active" },
-          create: { childId: child.id, offeringKey, status: "active" },
+          for (const offeringKey of gift.offeringKeys) {
+            await tx.childEntitlement.upsert({
+              where: { childId_offeringKey: { childId: child.id, offeringKey } },
+              update: { status: "active" },
+              create: { childId: child.id, offeringKey, status: "active" },
+            });
+            await tx.childWish.updateMany({
+              where: { childId: child.id, offeringKey, status: "open" },
+              data: { status: "fulfilled" },
+            });
+          }
         });
-        await tx.childWish.updateMany({
-          where: { childId: child.id, offeringKey, status: "open" },
-          data: { status: "fulfilled" },
-        });
-      }
-    });
 
     return {
       redeemed: true,

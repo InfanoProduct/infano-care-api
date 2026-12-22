@@ -321,8 +321,11 @@ export class CourseController {
 
   static async adminUpdateEnrollmentStatus(req: Request, res: Response, next: NextFunction) {
     try {
-      const status = String(req.body?.status || "").toUpperCase() === "REVOKED" ? "REVOKED" : "ACTIVE";
-      const data = await CourseService.adminUpdateEnrollmentStatus(req.params.enrollmentId as string, status);
+      const rawStatus = String(req.body?.status || "").toUpperCase();
+      if (rawStatus !== "ACTIVE" && rawStatus !== "REVOKED") {
+        return res.status(400).json({ error: "Status must be ACTIVE or REVOKED." });
+      }
+      const data = await CourseService.adminUpdateEnrollmentStatus(req.params.enrollmentId as string, rawStatus);
       res.json(data);
     } catch (e) {
       next(e);

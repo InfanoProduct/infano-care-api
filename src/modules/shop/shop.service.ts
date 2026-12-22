@@ -139,6 +139,7 @@ export class ShopService {
 
     let product = await prisma.product.findFirst({
       where: {
+        isActive: true,
         OR: [
           { id },
           { slug: id }
@@ -227,7 +228,8 @@ export class ShopService {
   }) {
     const result = await prisma.$transaction(async (tx) => {
       // Resolve valid userId by explicit auth user first, then by canonical phone identity.
-      let resolvedUserId: string | undefined = undefined;
+    let resolvedUserId: string | undefined = undefined;
+    // Note: authenticated userId is supplied from JWT middleware by the controller (never blindly trusted from public req.body)
       if (data.userId && typeof data.userId === "string" && data.userId.trim() !== "" && data.userId !== "null" && data.userId !== "undefined") {
         const userExists = await tx.user.findUnique({
           where: { id: data.userId }
@@ -244,28 +246,13 @@ export class ShopService {
         }
       }
 
-      // Parse country from input or comments
+      // Use Zod-validated country and derive currency strictly server-side (prevents currency arbitrage)
       let country = (data.country || "IN").toUpperCase();
-      if (data.comments) {
-        try {
-          const parsed = JSON.parse(data.comments);
-          if (parsed && typeof parsed === "object" && parsed.country) {
-            country = String(parsed.country).toUpperCase();
-          } else if (typeof parsed === "string") {
-            country = parsed.toUpperCase();
-          }
-        } catch (e) {
-          if (typeof data.comments === "string") {
-            const cleaned = data.comments.trim().toUpperCase();
-            if (cleaned === "US" || cleaned === "UK" || cleaned === "GB" || cleaned === "IN") {
-              country = cleaned === "GB" ? "UK" : cleaned;
-            }
-          }
-        }
-      }
+      if (country === "GB") country = "UK";
+      if (country !== "IN" && country !== "US" && country !== "UK") country = "IN";
 
-      const resolvedCurrency = (data.currency || (country === "US" ? "USD" : (country === "UK" || country === "GB") ? "GBP" : "INR")).toUpperCase();
-      const isInternational = country === "US" || country === "UK" || country === "GB";
+      const resolvedCurrency = country === "US" ? "USD" : country === "UK" ? "GBP" : "INR";
+      const isInternational = country === "US" || country === "UK";
 
       // Generate order ID
       const orderId = uuidv4();
@@ -346,10 +333,25 @@ export class ShopService {
       const bookTitles: Record<string, string> = {};
       const bookImageUrls: Record<string, string> = {};
 
-      for (const item of data.items) {
-        const pid = (item.productId || item.bookId) as string;
+      // Aggregate duplicate product lines before checking isActive / stock / max quantity
+      const aggregatedItemsMap = new Map<string, number>();
+      for (const rawItem of data.items) {
+        const pid = (rawItem.productId || rawItem.bookId) as string;
+        const qty = Math.floor(Number(rawItem.quantity));
+        if (!pid || !Number.isFinite(qty) || qty < 1) {
+          throw new AppError("Invalid order item or quantity.", 400);
+        }
+        const nextQty = (aggregatedItemsMap.get(pid) ?? 0) + qty;
+        if (nextQty > 50) {
+          throw new AppError("Maximum quantity per item is 50.", 400);
+        }
+        aggregatedItemsMap.set(pid, nextQty);
+      }
+
+      for (const [pid, qty] of aggregatedItemsMap.entries()) {
+        const item = { productId: pid, quantity: qty };
         const product = await tx.product.findUnique({ where: { id: pid } });
-        if (!product) throw new AppError(`Product not found: ${pid}`, 404);
+        if (!product || !product.isActive) throw new AppError(`Product not found: ${pid}`, 404);
         if (product.format !== ProductFormat.DIGITAL && product.stock < item.quantity) {
           throw new AppError(`Out of stock: ${product.title}`, 400);
         }
@@ -457,7 +459,7 @@ export class ShopService {
       // - eBooks & PDFs (EBOOK): 18% GST (OIDAR / Service)
       // - Digital Courses (COURSE, digital-only COMBO): 18% GST (SAC 999293 / 999294)
       // - Hybrid COMBO: 0% on printed share, 18% inclusive on digital share
-      let taxableSubtotal = subtotal - discountAmount;
+      let taxableSubtotal = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
       let taxableAmount = taxableSubtotal;
       let cgstAmount = 0;
       let sgstAmount = 0;
@@ -581,7 +583,7 @@ export class ShopService {
         }
       }
 
-      if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE) {
+      if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE && resolvedCurrency === "INR") {
         totalAmount += 299;
         if (country === "IN" || !hasPhysicalItems) {
           const addonTaxable = 299 / (1 + DIGITAL_GST_RATE);
@@ -592,6 +594,8 @@ export class ShopService {
           sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
         }
       }
+
+      totalAmount = Math.max(0, Math.round(totalAmount * 100) / 100);
 
       // 4. Create payment gateway order — Razorpay for India, PayPal for US/UK
       let razorpayOrderId: string | null = null;
@@ -764,15 +768,18 @@ export class ShopService {
         });
       }
 
-      // 7. Manage Inventory for COD (physical items only)
+      // 7. Manage Inventory atomically for COD (physical items only)
       if (data.paymentMethod === PaymentMethod.COD) {
         for (const item of orderItems) {
           const prod = fetchedProducts.find((p) => p.id === item.productId);
           if (prod && prod.format !== ProductFormat.DIGITAL) {
-            await tx.product.update({
-              where: { id: item.productId },
+            const dec = await tx.product.updateMany({
+              where: { id: item.productId, stock: { gte: item.quantity } },
               data: { stock: { decrement: item.quantity } }
             });
+            if (dec.count !== 1) {
+              throw new AppError(`Out of stock: ${prod.title}`, 400);
+            }
           }
         }
       }
@@ -833,9 +840,12 @@ export class ShopService {
       userId = user.id;
     }
 
-    // Update order status to COMPLETED
-    const updatedOrder = await prisma.order.update({
-      where: { razorpayOrderId },
+    // Atomically claim completion so concurrent verify + webhook retries cannot double-fulfill
+    const claimed = await prisma.order.updateMany({
+      where: {
+        razorpayOrderId,
+        paymentStatus: { not: PaymentStatus.COMPLETED },
+      },
       data: {
         paymentStatus: PaymentStatus.COMPLETED,
         razorpayPaymentId,
@@ -843,23 +853,32 @@ export class ShopService {
         userId: userId || undefined,
       },
     });
+    if (claimed.count !== 1) {
+      return await prisma.order.findUnique({ where: { razorpayOrderId } });
+    }
+    const updatedOrder = await prisma.order.findUnique({ where: { razorpayOrderId } });
 
     // 2. Process Inventory and Coupon usage for successful Online payments
     if (order.paymentMethod === PaymentMethod.ONLINE) {
       for (const item of order.items) {
         if ((item as any).product?.format !== ProductFormat.DIGITAL) {
-          await prisma.product.update({
-            where: { id: item.productId },
+          const dec = await prisma.product.updateMany({
+            where: { id: item.productId, stock: { gte: item.quantity } },
             data: { stock: { decrement: item.quantity } }
           });
+          if (dec.count !== 1) {
+            logger.warn({ orderId: order.id, productId: item.productId, qty: item.quantity }, "[INVENTORY] Paid order exceeded available stock");
+          }
         }
       }
 
       if (order.couponId) {
-        await prisma.discountCoupon.update({
-          where: { id: order.couponId },
-          data: { usedCount: { increment: 1 } }
-        });
+        await prisma.$executeRaw`
+          UPDATE "DiscountCoupon"
+          SET "usedCount" = "usedCount" + 1
+          WHERE "id" = ${order.couponId}
+            AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")
+        `;
       }
     }
 
@@ -939,29 +958,24 @@ export class ShopService {
   }) {
     const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = data;
 
-    // Bypass verification signature check for simulated and Stripe payments
-    if (razorpayOrderId.startsWith("INT_MOCK_") || razorpayOrderId.startsWith("STRIPE_")) {
-      return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw new AppError("Payment verification is temporarily unavailable: missing gateway configuration.", 500);
     }
 
     const body = razorpayOrderId + "|" + razorpayPaymentId;
     const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
-      .update(body.toString())
+      .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
+      .update(body)
       .digest("hex");
 
-    if (expectedSignature === razorpaySignature) {
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(razorpaySignature || ""), "utf8");
+    const isValid = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (isValid) {
       return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-    } else {
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
-      }
-      throw new Error("Payment verification failed: Invalid signature");
     }
+    throw new AppError("Payment verification failed: Invalid signature", 400);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1443,42 +1457,28 @@ export class ShopService {
       this._sendPlacedEmail({ ...updatedOrder, paymentStatus: PaymentStatus.COMPLETED } as any);
     }
 
-    // Clean up any uncaptured orphaned placeholder attempts in the last 2 hours
-    try {
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      const orphanCondition: any = {
-        paymentStatus: PaymentStatus.PENDING,
-        paypalCaptureId: null,
-        paymentMethod: PaymentMethod.ONLINE,
-        createdAt: { gte: twoHoursAgo },
-        id: { not: order.id },
-      };
+    // Clean up only THIS user's uncaptured orphaned attempts (never delete other shoppers' pending guest orders)
+    if (userId || (guestEmail && guestEmail !== "pending_paypal@infano.care")) {
+      try {
+        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+        const orphanOr: any[] = [];
+        if (userId) orphanOr.push({ userId });
+        if (guestEmail && guestEmail !== "pending_paypal@infano.care") orphanOr.push({ guestEmail });
 
-      if (userId) {
-        orphanCondition.OR = [
-          { userId },
-          { guestEmail: "pending_paypal@infano.care" },
-          { guestEmail: guestEmail || undefined },
-        ];
-      } else if (guestEmail) {
-        orphanCondition.OR = [
-          { guestEmail: "pending_paypal@infano.care" },
-          { guestEmail },
-        ];
-      } else {
-        orphanCondition.guestEmail = "pending_paypal@infano.care";
+        const orphanCondition: any = {
+          paymentStatus: PaymentStatus.PENDING,
+          paypalCaptureId: null,
+          paymentMethod: PaymentMethod.ONLINE,
+          createdAt: { gte: twoHoursAgo },
+          id: { not: order.id },
+          OR: orphanOr,
+        };
+
+        await prisma.orderItem.deleteMany({ where: { order: orphanCondition } });
+        await prisma.order.deleteMany({ where: orphanCondition });
+      } catch (cleanErr) {
+        logger.warn({ cleanErr }, "[PAYPAL] Orphan placeholder order cleanup skipped");
       }
-
-      await prisma.orderItem.deleteMany({
-        where: {
-          order: orphanCondition,
-        },
-      });
-      await prisma.order.deleteMany({
-        where: orphanCondition,
-      });
-    } catch (cleanErr) {
-      logger.warn({ cleanErr }, "[PAYPAL] Orphan placeholder order cleanup skipped");
     }
 
     logger.info(
@@ -1621,20 +1621,34 @@ export class ShopService {
       throw new Error(`Invalid status transition from ${order.orderStatus} to ${nextStatus}`);
     }
 
-    // If cancelled, restore stock
+    // If cancelled, restore stock only for physical items whose stock was actually deducted
     if (nextStatus === OrderStatus.CANCELLED) {
-      const items = await prisma.orderItem.findMany({ where: { orderId: id } });
+      const items = await prisma.orderItem.findMany({
+        where: { orderId: id },
+        include: { product: { select: { format: true } } },
+      });
+      const shouldRestoreStock =
+        order.paymentMethod === PaymentMethod.COD || order.paymentStatus === PaymentStatus.COMPLETED;
+
       return await prisma.$transaction(async (tx) => {
-        for (const item of items) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { increment: item.quantity } }
-          });
-        }
-        return await tx.order.update({
-          where: { id },
+        const transitioned = await tx.order.updateMany({
+          where: { id, orderStatus: order.orderStatus },
           data: { orderStatus: nextStatus }
         });
+        if (transitioned.count !== 1) {
+          throw new AppError("Order status changed concurrently; please refresh and try again.", 409);
+        }
+        if (shouldRestoreStock) {
+          for (const item of items) {
+            if (item.product?.format !== ProductFormat.DIGITAL) {
+              await tx.product.update({
+                where: { id: item.productId },
+                data: { stock: { increment: item.quantity } }
+              });
+            }
+          }
+        }
+        return await tx.order.findUnique({ where: { id } });
       });
     } else {
       const updateData: any = { orderStatus: nextStatus };
@@ -1662,32 +1676,55 @@ export class ShopService {
   }
 
   static async handleWebhook(body: string, signature: string) {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) {
+      throw new AppError("Razorpay webhook secret is not configured.", 500);
+    }
     const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET || "")
+      .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET)
       .update(body)
       .digest("hex");
 
-    if (expectedSignature !== signature) {
-      throw new Error("Invalid webhook signature");
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(signature || ""), "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      throw new AppError("Invalid webhook signature", 401);
     }
 
     const event = JSON.parse(body);
 
     if (event.event === "order.paid") {
       const { id: razorpayOrderId } = event.payload.order.entity;
-      const { id: razorpayPaymentId } = event.payload.payment.entity;
+      const paymentEntity = event.payload.payment.entity;
+      const { id: razorpayPaymentId, amount: paidAmountPaise, currency: paidCurrency } = paymentEntity;
+
+      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
+      if (order) {
+        const expectedPaise = Math.round(Number(order.totalAmount) * 100);
+        const expectedCurrency = String(order.currency || "INR").toUpperCase();
+        if (
+          paidAmountPaise !== undefined &&
+          (Number(paidAmountPaise) !== expectedPaise ||
+            (paidCurrency && String(paidCurrency).toUpperCase() !== expectedCurrency))
+        ) {
+          logger.error(
+            { orderId: order.id, razorpayOrderId, paidAmountPaise, expectedPaise, paidCurrency, expectedCurrency },
+            "[RAZORPAY_WEBHOOK] Captured amount/currency mismatch; refusing auto-fulfillment"
+          );
+          return { received: true, mismatch: true };
+        }
+      }
 
       await this.completeOrder(razorpayOrderId, razorpayPaymentId);
     } else if (event.event === "payment.failed") {
       const { order_id: razorpayOrderId } = event.payload.payment.entity;
 
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
-      }
+      await prisma.order.updateMany({
+        where: {
+          razorpayOrderId,
+          paymentStatus: { not: PaymentStatus.COMPLETED },
+        },
+        data: { paymentStatus: PaymentStatus.FAILED },
+      });
     }
 
     return { received: true };
@@ -1728,7 +1765,7 @@ export class ShopService {
         await prisma.order.updateMany({
           where: {
             OR: syncConditions,
-            userId: { not: userId }
+            userId: null,
           },
           data: {
             userId
@@ -1766,40 +1803,46 @@ export class ShopService {
   }
 
   static async adminCreateCoupon(data: any) {
-    return prisma.discountCoupon.create({
+    const coupon = await prisma.discountCoupon.create({
       data: {
-        code: data.code,
+        code: String(data.code || "").trim().toUpperCase(),
         type: data.type,
         value: Number(data.value),
-        minOrderAmount: Number(data.minOrderAmount ?? 0),
-        maxDiscount: data.maxDiscount ? Number(data.maxDiscount) : null,
+        minOrderAmount: Math.max(0, Number(data.minOrderAmount ?? 0)),
+        maxDiscount: data.maxDiscount ? Math.max(0, Number(data.maxDiscount)) : null,
         expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
-        usageLimit: Number(data.usageLimit ?? 100),
+        usageLimit: Math.max(1, Number(data.usageLimit ?? 100)),
         isActive: data.isActive ?? true,
       }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminUpdateCoupon(id: string, data: any) {
-    return prisma.discountCoupon.update({
+    const coupon = await prisma.discountCoupon.update({
       where: { id },
       data: {
-        code: data.code,
+        code: data.code !== undefined ? String(data.code).trim().toUpperCase() : undefined,
         type: data.type,
         value: data.value !== undefined ? Number(data.value) : undefined,
-        minOrderAmount: data.minOrderAmount !== undefined ? Number(data.minOrderAmount) : undefined,
-        maxDiscount: data.maxDiscount !== undefined ? (data.maxDiscount ? Number(data.maxDiscount) : null) : undefined,
+        minOrderAmount: data.minOrderAmount !== undefined ? Math.max(0, Number(data.minOrderAmount)) : undefined,
+        maxDiscount: data.maxDiscount !== undefined ? (data.maxDiscount ? Math.max(0, Number(data.maxDiscount)) : null) : undefined,
         expiryDate: data.expiryDate !== undefined ? (data.expiryDate ? new Date(data.expiryDate) : null) : undefined,
-        usageLimit: data.usageLimit !== undefined ? Number(data.usageLimit) : undefined,
+        usageLimit: data.usageLimit !== undefined ? Math.max(1, Number(data.usageLimit)) : undefined,
         isActive: data.isActive !== undefined ? data.isActive : undefined,
       }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminDeleteCoupon(id: string) {
-    return prisma.discountCoupon.delete({
+    const coupon = await prisma.discountCoupon.delete({
       where: { id }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminGetRazorpayTransactions(options: { skip?: number; count?: number; from?: number; to?: number }) {

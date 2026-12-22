@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { JournalController } from "./journal.controller.js";
 import { authenticate } from "../../common/middleware/auth.js";
+import { requireAdmin } from "../../common/middleware/requireAdmin.js";
 
 const router = Router();
 
@@ -32,6 +33,6 @@ router.get("/time-capsules", JournalController.getTimeCapsules);
 router.get("/on-this-day", JournalController.getOnThisDay);
 
 // ── Admin / Setup ──────────────────────────────────────────────────────────────
-router.post("/seed-prompts", JournalController.seedPrompts);
+router.post("/seed-prompts", requireAdmin, JournalController.seedPrompts);
 
 export default router;
