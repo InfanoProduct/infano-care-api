@@ -270,6 +270,73 @@ export class ShopService {
       // Generate order ID
       const orderId = uuidv4();
 
+      // Pre-load already-owned product slugs & prices for logged-in users so bundle upgrades
+      // skip shipping for already-owned physical items and apply pay-the-difference credit.
+      const ownedSlugPaidMap = new Map<string, number>();
+      if (resolvedUserId) {
+        const [pastOrders, pastCourseEnrollments] = await Promise.all([
+          tx.order.findMany({
+            where: {
+              userId: resolvedUserId,
+              isActive: true,
+              orderStatus: { not: "CANCELLED" },
+              OR: [
+                { paymentStatus: PaymentStatus.COMPLETED },
+                { paymentMethod: PaymentMethod.COD },
+              ],
+            },
+            include: {
+              items: {
+                include: {
+                  product: {
+                    select: { id: true, slug: true, type: true, price: true, bundleItems: true },
+                  },
+                },
+              },
+            },
+          }),
+          tx.courseEnrollment.findMany({
+            where: { userId: resolvedUserId, status: "ACTIVE" },
+            select: { courseId: true, pricePaid: true },
+          }),
+        ]);
+
+        for (const pastOrder of pastOrders) {
+          for (const pastItem of pastOrder.items) {
+            const p = pastItem.product;
+            if (!p) continue;
+            if (p.slug) {
+              ownedSlugPaidMap.set(p.slug, Math.max(ownedSlugPaidMap.get(p.slug) ?? 0, Number(pastItem.price || 0)));
+            }
+            if (p.type === ProductType.COMBO && Array.isArray(p.bundleItems)) {
+              const parts = p.bundleItems as any[];
+              if (parts.length > 0) {
+                const perPart = Number(pastItem.price || 0) / parts.length;
+                for (const part of parts) {
+                  const s = String(part?.slug || "").trim();
+                  if (s && !ownedSlugPaidMap.has(s)) {
+                    ownedSlugPaidMap.set(s, perPart);
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (pastCourseEnrollments.length > 0) {
+          const courseProducts = await tx.product.findMany({
+            where: { type: ProductType.COURSE, isActive: true },
+            select: { slug: true, price: true },
+          });
+          const enrolledPaid = Number(pastCourseEnrollments[0]?.pricePaid || 0);
+          for (const cp of courseProducts) {
+            if (cp.slug && !ownedSlugPaidMap.has(cp.slug)) {
+              ownedSlugPaidMap.set(cp.slug, enrolledPaid > 0 ? enrolledPaid : Number(cp.price || 0));
+            }
+          }
+        }
+      }
+
       // 1. Calculate subtotal, verify stock, and determine whether any physical item is present
       let subtotal = 0;
       let hasPhysicalItems = false;
@@ -287,11 +354,22 @@ export class ShopService {
         }
 
         const bundleList = Array.isArray(product.bundleItems) ? (product.bundleItems as any[]) : [];
+        const isComboUpgrade =
+          resolvedUserId &&
+          product.type === ProductType.COMBO &&
+          bundleList.length > 0 &&
+          bundleList.some((b) => ownedSlugPaidMap.has(String(b?.slug || "").trim()));
+
+        const remainingBundleItems = isComboUpgrade
+          ? bundleList.filter((b) => !ownedSlugPaidMap.has(String(b?.slug || "").trim()))
+          : bundleList;
+
         const itemIsPhysical =
-          product.format === ProductFormat.PHYSICAL ||
-          product.format === ProductFormat.HYBRID ||
-          (product.type === ProductType.COMBO &&
-            bundleList.some((b) => String(b?.format || "").toUpperCase() === "PHYSICAL"));
+          product.type === ProductType.COMBO && bundleList.length > 0
+            ? (isComboUpgrade && remainingBundleItems.length > 0
+                ? remainingBundleItems.some((b) => String(b?.format || "").toUpperCase() === "PHYSICAL")
+                : bundleList.some((b) => String(b?.format || "").toUpperCase() === "PHYSICAL"))
+            : product.format === ProductFormat.PHYSICAL || product.format === ProductFormat.HYBRID;
 
         if (itemIsPhysical) {
           hasPhysicalItems = true;
@@ -311,6 +389,17 @@ export class ShopService {
           itemPrice = product.priceUK != null
             ? product.priceUK
             : Math.round((product.price / 105) * 100) / 100;
+        }
+
+        // Apply pay-the-difference credit for bundle upgrades when upgrading in INR
+        if (isComboUpgrade && remainingBundleItems.length > 0 && !isInternational) {
+          const ownedCredit = bundleList.reduce((sum, b) => {
+            const s = String(b?.slug || "").trim();
+            return sum + (ownedSlugPaidMap.get(s) ?? 0);
+          }, 0);
+          if (ownedCredit > 0) {
+            itemPrice = Math.max(0, Math.round((itemPrice - ownedCredit) * 100) / 100);
+          }
         }
 
         subtotal += itemPrice * item.quantity;

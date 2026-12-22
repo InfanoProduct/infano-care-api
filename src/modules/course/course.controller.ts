@@ -328,5 +328,38 @@ export class CourseController {
       next(e);
     }
   }
+
+  static async getCertificateStatus(req: Request, res: Response, next: NextFunction) {
+    try {
+      const learnerId = req.params.learnerId as string;
+      const userId = (req as any).userId as string;
+      const data = await CourseService.getCertificateStatus(learnerId, userId);
+      res.json(data);
+    } catch (e) {
+      next(e);
+    }
+  }
+
+  static async claimCertificate(req: Request, res: Response, next: NextFunction) {
+    try {
+      const learnerId = req.params.learnerId as string;
+      const userId = (req as any).userId as string;
+      const body = z.object({ recipientName: z.string().min(2).max(60) }).parse(req.body);
+      const data = await CourseService.claimCertificate(learnerId, userId, body.recipientName);
+      res.status(201).json(data);
+    } catch (e) {
+      next(e);
+    }
+  }
+
+  static async verifyCertificatePublic(req: Request, res: Response, next: NextFunction) {
+    try {
+      const code = req.params.code as string;
+      const data = await CourseService.verifyCertificatePublic(code);
+      res.json(data);
+    } catch (e) {
+      next(e);
+    }
+  }
 }
 

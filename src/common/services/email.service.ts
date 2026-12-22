@@ -132,5 +132,75 @@ export const sendAuthOtpEmail = async (to: string, otp: string) => {
   return sendEmail(to, subject, html, `Your Infano verification code is: ${otp}. It expires in 10 minutes.`);
 };
 
+export const sendCartSavedEmail = async (to: string, data: {
+  parent_name: string;
+  cart_items: Array<{ title: string; quantity: number; price: string; image_url?: string }>;
+  cart_total: string;
+  cart_link: string;
+  unsubscribe_url?: string;
+}) => {
+  const subject = "Your Infano cart is saved";
+  const preheaderText = "Pick up where you left off. Nothing is charged until you pay.";
+  const html = await compileEmailTemplate("cart-saved", { ...data, subject, preheaderText });
+  return sendEmail(to, subject, html);
+};
+
+export const sendCartFaqEmail = async (to: string, data: {
+  parent_name: string;
+  cart_link: string;
+  unsubscribe_url?: string;
+}) => {
+  const subject = "Three things parents ask before ordering";
+  const preheaderText = "Is she ready? Who wrote it? What if it isn't right?";
+  const html = await compileEmailTemplate("cart-faq", { ...data, subject, preheaderText });
+  return sendEmail(to, subject, html);
+};
+
+export const sendWeeklyProgressEmail = async (to: string, data: {
+  parent_name: string;
+  child_name: string;
+  units_done: number;
+  units_total: number;
+  progress_pct: number;
+  next_lesson_label?: string;
+  talk_question?: string;
+  talk_hint?: string;
+  progress_link: string;
+}) => {
+  const subject = `${data.child_name}'s week: ${data.units_done} of ${data.units_total} lessons done`;
+  const preheaderText = "A gentle snapshot of her progress, and this week's Talk Tonight question.";
+  const html = await compileEmailTemplate("weekly-progress", { ...data, subject, preheaderText });
+  return sendEmail(to, subject, html);
+};
+
+export const sendHalfwayMilestoneEmail = async (to: string, data: {
+  parent_name: string;
+  child_name: string;
+  course_title: string;
+  units_done: number;
+  units_total: number;
+  progress_pct: number;
+  dashboard_link: string;
+}) => {
+  const subject = `${data.child_name} is halfway through ${data.course_title}!`;
+  const preheaderText = `${data.units_done} of ${data.units_total} lessons done. Preview upcoming lessons anytime.`;
+  const html = await compileEmailTemplate("halfway-milestone", { ...data, subject, preheaderText });
+  return sendEmail(to, subject, html);
+};
+
+export const sendCertificateEarnedEmail = async (to: string, data: {
+  child_name: string;
+  recipient_name: string;
+  course_title: string;
+  certificate_code: string;
+  certificate_link: string;
+  verify_link: string;
+}) => {
+  const subject = `${data.child_name} finished ${data.course_title}!`;
+  const preheaderText = "Her Certificate of Confidence is ready to download and share.";
+  const html = await compileEmailTemplate("certificate-earned", { ...data, subject, preheaderText });
+  return sendEmail(to, subject, html);
+};
+
 
 

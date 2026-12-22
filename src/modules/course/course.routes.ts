@@ -14,6 +14,7 @@ router.post("/public/check-enrollment", CourseController.checkPublicEnrollment);
 router.post("/public/check-reader-status", CourseController.checkReaderStatus);
 router.post("/public/purchase", CourseController.publicPurchaseCourse);
 router.post("/public/verify-purchase", CourseController.publicVerifyPurchase);
+router.get("/certificate/verify/:code", CourseController.verifyCertificatePublic);
 
 // Authenticated learner & parent endpoints
 router.get("/my-enrollments", requireAuth, CourseController.getMyEnrollments);
@@ -28,6 +29,8 @@ router.post("/learner/:learnerId/lessons/:lessonId/reflect", requireAuth, Course
 router.post("/learner/:learnerId/checkins/:checkinId/submit", requireAuth, CourseController.submitCheckin);
 router.post("/learner/:learnerId/badges/:badgeId/share", requireAuth, CourseController.shareBadge);
 router.post("/learner/:learnerId/myth-answered", requireAuth, CourseController.recordMythAnswered);
+router.get("/learner/:learnerId/certificate", requireAuth, CourseController.getCertificateStatus);
+router.post("/learner/:learnerId/certificate/claim", requireAuth, CourseController.claimCertificate);
 
 // Parent-safe endpoints (progress, scores, badges, preview — never private journal/diary/worries)
 router.get("/parent/overview/:learnerId", requireAuth, requireParentAccess, CourseController.getParentOverview);

@@ -1,201 +1,166 @@
-<div class="content">
+<!-- Hero Card (E06 Physical / E05 Digital) -->
+{{#if has_physical_items}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#FFF1DE; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">ORDER CONFIRMED</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:28px; line-height:1.15; margin-top:4px; color:#2E2240;">Your books are on the way to being packed</div>
+      <div class="em-sub" style="font-size:15.5px; line-height:1.5; margin-top:6px; color:#5E5168;">Order <strong class="em-ink" style="color:#2E2240;">{{order_id}}</strong> &middot; Arrives in 6&ndash;7 days.</div>
+    </td>
+  </tr>
+</table>
 
-  <div style="text-align: center; margin-bottom: 30px;">
-    <img src="{{IMAGE_BASE_URL}}/assets/Success.gif" alt="Order Placed Successfully" style="width: 120px; height: auto; margin-bottom: 20px; display: inline-block;" />
-    <h1
-      style="font-family: 'Poppins', sans-serif; font-size: 26px; color: #1F2937; margin: 0 0 10px 0; font-weight: 700; letter-spacing: -0.5px;">
-      Your Order is Confirmed! 🎉</h1>
-    <p style="font-size: 15px; color: #4B5563; margin: 0; line-height: 1.5;">Thank you for choosing Infano Care.
-      {{#if has_physical_items}}Your order is confirmed and being prepared for dispatch.{{else}}Your digital access is ready right away!{{/if}}</p>
-  </div>
+<!-- 5-Step Order Tracker (Step 1: Confirmed) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px;">
+  <tr>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:800; color:#2E2240; margin-top:6px;">Confirmed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Packed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Shipped</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Out for delivery</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Delivered</div>
+    </td>
+  </tr>
+</table>
+{{else}}
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#EEF7F0; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">PAYMENT RECEIVED</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:28px; line-height:1.15; margin-top:4px; color:#2E2240;">You&rsquo;re all set, {{parent_name}}</div>
+      <div class="em-sub" style="font-size:15.5px; line-height:1.5; margin-top:6px; color:#5E5168;">Order <strong class="em-ink" style="color:#2E2240;">{{order_id}}</strong> &middot; Your digital access is ready right now.</div>
+    </td>
+  </tr>
+</table>
+{{/if}}
 
-  <p
-    style="font-size: 16px; font-weight: 600; color: #111827; margin-bottom: 12px; font-family: 'Poppins', sans-serif;">
-    Hi {{parent_name}},</p>
-  <p style="font-size: 15px; color: #4B5563; line-height: 1.6; margin-top: 0; margin-bottom: 30px;">Your purchase helps
-    empower girls with the knowledge they need. Here are the details of your order, which is now being processed.</p>
-
-  <!-- Summary Info Box -->
-  <div
-    style="background-color: #FAF8FD; border: 1px solid #F3E8FF; border-radius: 12px; padding: 18px 24px; margin-bottom: 30px;">
-    <table style="width: 100%;">
-      <tr>
-        <td class="mobile-block mobile-pr-0" style="width: 50%; vertical-align: top; padding-bottom: 10px;">
-          <p
-            style="margin: 0; color: #9CA3AF; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600;">
-            Order Reference</p>
-          <p style="margin: 4px 0 0 0; font-size: 15px; font-weight: 700; color: #7B1FA2;">#{{order_id}}</p>
-        </td>
-        <td class="mobile-block mobile-pl-0" style="width: 50%; vertical-align: top;">
-          <p
-            style="margin: 0; color: #9CA3AF; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600;">
-            Order Date</p>
-          <p style="margin: 4px 0 0 0; font-size: 15px; font-weight: 700; color: #374151;">{{order_date}}</p>
-        </td>
-      </tr>
-    </table>
-  </div>
-
-  <!-- Items Ordered Table Card -->
-  <div
-    style="border: 1px solid #E5E7EB; border-radius: 12px; padding: 0 24px; margin-bottom: 35px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
-    <h3
-      style="margin: 0; padding: 20px 0 12px 0; border-bottom: 1px solid #F3F4F6; font-family: 'Poppins', sans-serif; font-size: 16px; font-weight: 600; color: #1F2937;">
-      Items Ordered</h3>
-    <table style="width: 100%; border-collapse: collapse;">
+<!-- Order Items & Totals Card -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:16px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:18px;">
       {{#each order_items}}
-      <tr>
-        <td style="padding: 16px 0; border-bottom: 1px solid #F3F4F6; width: 64px;">
-          <img src="{{#if this.image_url}}{{this.image_url}}{{else}}https://infano.care/Page-1.png{{/if}}" alt="{{this.title}}"
-            style="width: 48px; height: auto; border-radius: 6px; border: 1px solid #E5E7EB; display: block;" onerror="this.src='https://infano.care/Page-1.png';">
-        </td>
-        <td style="padding: 16px 12px; border-bottom: 1px solid #F3F4F6; vertical-align: middle;">
-          <p style="margin: 0; font-weight: 600; color: #1F2937; font-size: 14px; line-height: 1.4;">{{this.title}}</p>
-          <p style="margin: 4px 0 0 0; font-size: 12px; color: #6B7280; font-weight: 500;">Qty: {{this.quantity}}{{#if this.unit_price}} &bull; {{this.unit_price}} each{{/if}}</p>
-        </td>
-        <td
-          style="padding: 16px 0; border-bottom: 1px solid #F3F4F6; vertical-align: middle; text-align: right; font-weight: 600; color: #111827; font-size: 14px;">
-          {{this.price}}
-        </td>
-      </tr>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:12px;">
+        <tr>
+          <td width="60" valign="middle">
+            {{#if this.image_url}}
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="48" height="60" style="display:block; width:48px; height:60px; border-radius:8px; object-fit:cover;">
+            {{else}}
+              <div style="width:48px; height:60px; border-radius:8px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
+            {{/if}}
+          </td>
+          <td valign="middle" style="padding-right:10px;">
+            <div class="em-ink" style="font-weight:800; font-size:15px; color:#2E2240; line-height:1.3;">{{this.title}}</div>
+            <div class="em-sub" style="font-size:13px; color:#5E5168; margin-top:2px;">Qty: {{this.quantity}}{{#if this.unit_price}} &middot; {{this.unit_price}} each{{/if}}</div>
+          </td>
+          <td align="right" valign="middle" class="em-ink" style="font-weight:800; font-size:15px; color:#2E2240; white-space:nowrap;">
+            {{this.price}}
+          </td>
+        </tr>
+      </table>
       {{/each}}
-      <tr>
-        <td colspan="2"
-          style="padding: 16px 12px 8px 12px; text-align: right; color: #6B7280; font-size: 13px; font-weight: 500;">
-          Subtotal</td>
-        <td style="padding: 16px 0 8px 0; text-align: right; font-weight: 500; color: #374151; font-size: 13px;">
-          {{subtotal}}</td>
-      </tr>
-      {{#if has_discount}}
-      <tr>
-        <td colspan="2"
-          style="padding: 4px 12px 8px 12px; text-align: right; color: #6B7280; font-size: 13px; font-weight: 500;">
-          Discount</td>
-        <td style="padding: 4px 0 8px 0; text-align: right; font-weight: 600; color: #10B981; font-size: 13px;">
-          -{{discount}}</td>
-      </tr>
-      {{/if}}
-      <tr>
-        <td colspan="2"
-          style="padding: 4px 12px 8px 12px; text-align: right; color: #6B7280; font-size: 13px; font-weight: 500;">
-          {{#if isCOD}}Shipping & COD Charges{{else}}Shipping Charge{{/if}}</td>
-        <td style="padding: 4px 0 8px 0; text-align: right; font-weight: 600; color: {{#if is_free_delivery}}#10B981{{else}}#374151{{/if}}; font-size: 13px;">
-          {{delivery_charge}}</td>
-      </tr>
-      <tr>
-        <td colspan="2"
-          style="padding: 12px 12px 20px 12px; text-align: right; color: #111827; font-weight: 600; font-size: 15px; border-top: 1px solid #F3F4F6;">
-          Total Amount</td>
-        <td
-          style="padding: 12px 0 20px 0; text-align: right; font-weight: 700; color: #7B1FA2; font-size: 18px; border-top: 1px solid #F3F4F6;">
-          {{total}}</td>
-      </tr>
-    </table>
-  </div>
 
-  {{#if has_digital_items}}
-  <div style="background-color: #F6F0FC; border: 1px solid #E9D5FF; border-radius: 12px; padding: 18px 22px; margin-bottom: 30px;">
-    <h3 style="margin: 0 0 6px 0; font-family: 'Poppins', sans-serif; font-size: 15px; font-weight: 600; color: #7B1FA2;">
-      ✨ Instant Digital Access Ready</h3>
-    <p style="margin: 0; font-size: 14px; color: #4B5563; line-height: 1.5;">
-      Your digital course / eBook is unlocked on your Infano Care account. Log in with your checkout phone or email to start right away.
-    </p>
-  </div>
-  {{/if}}
+      <div class="em-line" style="border-top:1px solid #EFE6EA; margin:10px 0 12px 0;"></div>
 
-  {{#if has_physical_items}}
-  <!-- Stepper Tracker -->
-  <div style="margin-bottom: 35px;">
-    <h3
-      style="text-align: center; margin-bottom: 20px; font-family: 'Poppins', sans-serif; font-size: 14px; font-weight: 650; color: #4B5563; text-transform: uppercase; letter-spacing: 0.5px;">
-      Delivery Progress</h3>
-    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 20px 0 10px;">
-      <tr>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle current">
-            <img src="https://img.icons8.com/ios-filled/50/ffffff/shopping-bag.png" alt="Ordered"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-        <td style="vertical-align: middle; padding: 0;">
-          <div class="tracker-line"></div>
-        </td>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle">
-            <img src="https://img.icons8.com/ios-filled/50/9CA3AF/truck.png" alt="Shipped"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-        <td style="vertical-align: middle; padding: 0;">
-          <div class="tracker-line"></div>
-        </td>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle">
-            <img src="https://img.icons8.com/ios-filled/50/9CA3AF/box.png" alt="Delivered"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-      </tr>
-      <tr>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label current">Ordered</span>
-        </td>
-        <td>&nbsp;</td>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label">Shipped</span>
-        </td>
-        <td>&nbsp;</td>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label">Delivered</span>
-        </td>
-      </tr>
-    </table>
-  </div>
-  {{/if}}
-
-  <div style="margin: 30px 0 40px; text-align: center;">
-    <a href="{{#if view_order_url}}{{view_order_url}}{{else}}https://infano.care/login{{/if}}" class="button">View Order Details</a>
-  </div>
-
-  <!-- Delivery & Payment Cards -->
-  <div style="border-top: 1px solid #E5E7EB; padding-top: 30px;">
-    <table style="width: 100%;">
-      <tr>
-        {{#if has_physical_items}}
-        <td class="mobile-block mobile-pr-0"
-          style="width: 50%; vertical-align: top; padding-right: 15px; padding-bottom: 20px;">
-          <div
-            style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 8px; padding: 16px; min-height: 100px;">
-            <h4
-              style="margin: 0 0 10px 0; font-family: 'Poppins', sans-serif; font-size: 12px; color: #9C27B0; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">
-              📍 Shipping To</h4>
-            <p style="margin: 0; color: #374151; font-size: 13.5px; line-height: 1.5; font-weight: 550;">
-              {{shipping_address.name}}</p>
-            <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px; line-height: 1.5;">
-              {{shipping_address.full_address}}</p>
-          </div>
-        </td>
-        <td class="mobile-block mobile-pl-0" style="width: 50%; vertical-align: top; padding-left: 15px;">
-        {{else}}
-        <td class="mobile-block" style="width: 100%; vertical-align: top;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;">
+        <tr>
+          <td class="em-sub" style="color:#5E5168; padding-bottom:6px;">Subtotal</td>
+          <td align="right" class="em-sub" style="color:#5E5168; padding-bottom:6px;">{{subtotal}}</td>
+        </tr>
+        {{#if has_discount}}
+        <tr>
+          <td style="color:#2F6B3B; padding-bottom:6px; font-weight:700;">Discount</td>
+          <td align="right" style="color:#2F6B3B; padding-bottom:6px; font-weight:700;">&minus; {{discount}}</td>
+        </tr>
         {{/if}}
-          <div
-            style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 8px; padding: 16px; min-height: 100px;">
-            <h4
-              style="margin: 0 0 10px 0; font-family: 'Poppins', sans-serif; font-size: 12px; color: #9C27B0; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">
-              💳 Payment Mode</h4>
-            <p style="margin: 0; color: #374151; font-size: 13.5px; line-height: 1.5; font-weight: 600;">
-              {{payment_method}}</p>
-            <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px; line-height: 1.5;">Safe & Secure Transaction
-            </p>
-          </div>
-        </td>
-      </tr>
-    </table>
-  </div>
+        {{#if has_physical_items}}
+        <tr>
+          <td class="em-sub" style="color:#5E5168; padding-bottom:6px;">Delivery</td>
+          <td align="right" class="em-sub" style="color:#5E5168; padding-bottom:6px;">{{#if is_free_delivery}}Free{{else}}{{delivery_charge}}{{/if}}</td>
+        </tr>
+        {{/if}}
+        <tr>
+          <td class="em-ink" style="font-size:17px; font-weight:800; color:#2E2240; padding-top:8px;">Total</td>
+          <td align="right" class="em-ink" style="font-size:17px; font-weight:800; color:#2E2240; padding-top:8px;">{{total}}</td>
+        </tr>
+      </table>
+      <div class="em-sub" style="font-size:12.5px; color:#5E5168; margin-top:6px;">
+        {{#if isCOD}}Cash on Delivery &middot; Pay {{total}} on delivery{{else}}Paid online &middot; {{payment_method}}{{/if}} &middot; {{order_date}}
+      </div>
+    </td>
+  </tr>
+</table>
 
-  <div class="help-section">
-    <p style="margin: 0;">Need any assistance? Reply to this email or visit our <a
-        href="https://infano.care/contact">Support Center</a>.</p>
-  </div>
-</div>
+{{#if has_physical_items}}
+<!-- Delivering To KV Card -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:14px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:14px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;">
+        <tr>
+          <td class="em-sub" style="color:#5E5168; padding-right:12px;" valign="top">Delivering to</td>
+          <td align="right" class="em-ink" style="font-weight:700; color:#2E2240; line-height:1.45;">
+            {{shipping_address.name}}<br>{{shipping_address.full_address}}
+          </td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+
+<!-- Policy Notice -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#EAF3FB; border-radius:14px; margin-bottom:22px;">
+  <tr>
+    <td style="padding:14px 16px; font-size:14px; line-height:1.5; color:#1F4A6E;">
+      You can cancel any time before dispatch for a full refund. Once dispatched, printed books can&rsquo;t be cancelled or returned. Damaged or wrong items are replaced free of charge.
+    </td>
+  </tr>
+</table>
+{{else}}
+<!-- Digital Benefits Checklist (E05) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px;">
+  <tr>
+    <td style="padding-bottom:10px; font-size:15px; line-height:1.5; color:#2E2240;" class="em-ink">
+      <span style="display:inline-block; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background-color:#E3F3E7; color:#2F6B3B; font-weight:800; font-size:12px; margin-right:8px;">&#10003;</span>
+      Set up her space: her name, an avatar, and a secret PIN
+    </td>
+  </tr>
+  <tr>
+    <td style="padding-bottom:10px; font-size:15px; line-height:1.5; color:#2E2240;" class="em-ink">
+      <span style="display:inline-block; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background-color:#E3F3E7; color:#2F6B3B; font-weight:800; font-size:12px; margin-right:8px;">&#10003;</span>
+      She learns in her own space. You see her progress, never her diary
+    </td>
+  </tr>
+  <tr>
+    <td style="font-size:15px; line-height:1.5; color:#2E2240;" class="em-ink">
+      <span style="display:inline-block; width:22px; height:22px; line-height:22px; text-align:center; border-radius:50%; background-color:#E3F3E7; color:#2F6B3B; font-weight:800; font-size:12px; margin-right:8px;">&#10003;</span>
+      Instant lifetime access inside your Infano Care dashboard
+    </td>
+  </tr>
+</table>
+{{/if}}
+
+<!-- Primary CTA -->
+{{#if view_order_url}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
+  <tr>
+    <td>
+      <a href="{{view_order_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        {{#if has_physical_items}}Track my order{{else}}Open my dashboard{{/if}}
+      </a>
+    </td>
+  </tr>
+</table>
+{{/if}}
