@@ -79,7 +79,7 @@ export type NotificationEvent =
         isFreeDelivery?: boolean;
         trackOrderUrl: string;
         viewOrderUrl?: string;
-        bookTitle: string;
+        productTitle: string;
         hasPhysicalItems?: boolean;
         hasDigitalItems?: boolean;
       };
