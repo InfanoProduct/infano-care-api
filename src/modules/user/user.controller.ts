@@ -17,7 +17,6 @@ const SAFE_USER_SELECT = {
   onboardingCompletedAt: true,
   birthMonth: true,
   birthYear: true,
-  isVerified: true,
   createdAt: true,
   updatedAt: true,
   profile: true,
