@@ -5,6 +5,7 @@ import { requireAdmin } from "../../common/middleware/requireAdmin.js";
 import { upload } from "../../common/middleware/upload.js";
 import { TrackerContentController } from "../tracker/tracker_content.controller.js";
 import { requireRole } from "../school/requireRole.middleware.js";
+import { EMAIL_TEST_SCENARIOS, renderTestEmailHtml, sendTestEmailScenario } from "./email-tester.js";
 
 const router = Router();
 
@@ -101,5 +102,42 @@ router.get("/experts", AdminController.getExperts);
 router.post("/experts", upload.single('profilePhoto'), AdminController.createExpert);
 router.patch("/experts/:id", upload.single('profilePhoto'), AdminController.updateExpert);
 router.delete("/experts/:id", AdminController.deleteExpert);
+
+// Email Template Tester (Admin only)
+router.get("/email-test/templates", (_req, res) => {
+  res.json(
+    EMAIL_TEST_SCENARIOS.map(({ id, code, name, category, subject }) => ({
+      id,
+      code,
+      name,
+      category,
+      subject,
+    }))
+  );
+});
+
+router.get("/email-test/preview", async (req, res, next) => {
+  try {
+    const id = String(req.query.template || "");
+    const { html, scenario } = await renderTestEmailHtml(id);
+    res.json({ id: scenario.id, subject: scenario.subject, html });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.post("/email-test", async (req, res, next) => {
+  try {
+    const template = String(req.body?.template || "");
+    const to = String(req.body?.to || "umesh.tandon.51@gmail.com").trim();
+    if (!to || !to.includes("@")) {
+      return res.status(400).json({ message: "Valid recipient email is required." });
+    }
+    const result = await sendTestEmailScenario(template, to);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
 
 export default router;

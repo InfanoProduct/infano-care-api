@@ -4,7 +4,7 @@ import cors from "cors";
 import helmet from "helmet";
 import compression from "compression";
 import { pinoHttp } from "pino-http";
-import { env } from "./config/env.js";
+import { env, isProd } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { errorHandler } from "./common/middleware/errorHandler.js";
 import authRoutes from "./modules/auth/auth.routes.js";
@@ -49,21 +49,46 @@ app.use(
     },
   })
 );
-app.use(cors({ origin: "*" }));
-// ── Raw-body capture for PayPal webhooks ──────────────────────────────────────
-// IMPORTANT: Must be registered BEFORE express.json() so the raw Buffer is
-// preserved for PayPal's signature verification API call.
-// Only applies to the PayPal webhook path.
 app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || !isProd || env.ALLOWED_ORIGINS.length === 0) {
+        return callback(null, true);
+      }
+      if (env.ALLOWED_ORIGINS.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("CORS origin not allowed"));
+    },
+    credentials: true,
+  })
+);
+// ── Raw-body capture for webhooks ────────────────────────────────────────────
+// IMPORTANT: Must be registered BEFORE express.json() and use exact POST paths
+// so /api/shop/webhook does not swallow /api/shop/webhook/paypal as a prefix.
+app.post(
   "/api/shop/webhook/paypal",
   express.raw({ type: "application/json" }),
   (req: any, _res: any, next: any) => {
-    req.rawBody = req.body as Buffer; // Buffer from express.raw()
-    req.body = {};                    // reset so downstream code sees empty object
+    req.rawBody = req.body as Buffer;
+    req.body = {};
     next();
   }
 );
-app.use(
+app.post(
+  "/api/shop/webhook",
+  express.raw({ type: "application/json" }),
+  (req: any, _res: any, next: any) => {
+    req.rawBody = req.body as Buffer;
+    try {
+      req.body = Buffer.isBuffer(req.body) ? JSON.parse(req.body.toString("utf8")) : req.body;
+    } catch {
+      req.body = {};
+    }
+    next();
+  }
+);
+app.post(
   "/api/notifications/webhooks/konnectly",
   express.raw({ type: "application/json" }),
   (req: any, _res: any, next: any) => {
@@ -74,20 +99,22 @@ app.use(
 );
 
 app.use(compression());
-app.use(express.json({ limit: "200mb" }));
-app.use(express.urlencoded({ limit: "200mb", extended: true }));
+app.use(express.json({ limit: "5mb" }));
+app.use(express.urlencoded({ limit: "5mb", extended: true }));
 
 // Clear, formatted HTTP request & response logger with timing and error insights
 app.use(requestLogger);
 
-// Swagger Documentation (lazy-loaded on first request to speed up server boot)
-app.use(
-  "/api-docs",
-  swaggerUi.serve,
-  (req: express.Request, res: express.Response, next: express.NextFunction) => {
-    swaggerUi.setup(getSwaggerSpec())(req, res, next);
-  }
-);
+// Swagger Documentation (disabled in production)
+if (!isProd) {
+  app.use(
+    "/api-docs",
+    swaggerUi.serve,
+    (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      swaggerUi.setup(getSwaggerSpec())(req, res, next);
+    }
+  );
+}
 
 // ── Routes ────────────────────────────────────────────────────────────────────
 app.use("/api/auth", authRoutes);
@@ -115,7 +142,14 @@ app.use("/api/ebooks", ebooksRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/rewards", rewardsRoutes);
 app.use("/api/notifications", notificationsRoutes);
-app.use("/uploads", express.static(path.resolve(process.env.UPLOAD_PATH || "uploads")));
+app.use(
+  "/uploads",
+  express.static(path.resolve(process.env.UPLOAD_PATH || "uploads"), {
+    setHeaders: (res) => {
+      res.setHeader("X-Content-Type-Options", "nosniff");
+    },
+  })
+);
 
 
 /**

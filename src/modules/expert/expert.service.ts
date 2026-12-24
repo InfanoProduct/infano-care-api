@@ -45,6 +45,7 @@ export class ExpertService {
   static async completeSession(expertId: string, sessionId: string) {
     const session = await prisma.expertSessionSchedule.findUnique({ where: { id: sessionId } });
     if (!session) throw new Error("Session not found");
+    if (session.expertId !== expertId) throw new Error("Unauthorized: this session does not belong to you");
 
     return await prisma.expertSessionSchedule.update({
       where: { id: sessionId },
@@ -53,6 +54,8 @@ export class ExpertService {
   }
 
   static async updateSessionStatus(expertId: string, sessionId: string, status: string) {
+    const allowedStatuses = new Set(["CONFIRMED", "IN_PROGRESS", "COMPLETED", "CANCELLED", "RESCHEDULED", "NO_SHOW"]);
+    if (!allowedStatuses.has(status)) throw new Error("Invalid session status");
     const session = await prisma.expertSessionSchedule.findUnique({ where: { id: sessionId } });
     if (!session) throw new Error("Session not found");
     if (session.expertId !== expertId) throw new Error("Unauthorized: this session does not belong to you");
@@ -64,17 +67,33 @@ export class ExpertService {
   }
 
   static async updateSessionMeetLink(expertId: string, sessionId: string, meetLink: string) {
+    const trimmed = (meetLink || "").trim();
+    if (trimmed) {
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw new Error("Invalid meeting link URL");
+      }
+      if (parsed.protocol !== "https:") {
+        throw new Error("Meeting link must use https://");
+      }
+    }
     const session = await prisma.expertSessionSchedule.findUnique({ where: { id: sessionId } });
     if (!session) throw new Error("Session not found");
     if (session.expertId !== expertId) throw new Error("Unauthorized: this session does not belong to you");
     const updated = await prisma.expertSessionSchedule.update({
       where: { id: sessionId },
-      data: { meetLink }
+      data: { meetLink: trimmed }
     });
     return updated;
   }
 
   static async rescheduleSession(expertId: string, sessionId: string, scheduledAt: string) {
+    const nextDate = new Date(scheduledAt);
+    if (isNaN(nextDate.getTime()) || nextDate.getTime() < Date.now() - 60_000) {
+      throw new Error("Scheduled date must be a valid future date");
+    }
     const session = await prisma.expertSessionSchedule.findUnique({ where: { id: sessionId } });
     if (!session) throw new Error("Session not found");
     if (session.expertId !== expertId) throw new Error("Unauthorized: this session does not belong to you");
@@ -82,7 +101,7 @@ export class ExpertService {
     const updated = await prisma.expertSessionSchedule.update({
       where: { id: sessionId },
       data: {
-        scheduledAt: new Date(scheduledAt),
+        scheduledAt: nextDate,
         status: "RESCHEDULED"
       }
     });

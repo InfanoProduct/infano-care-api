@@ -1,0 +1,59 @@
+<!-- Hero Card (E11 Weekly Sunday Progress Note) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#EEE8FB; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">YOUR SUNDAY NOTE</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:28px; line-height:1.15; margin-top:4px; color:#2E2240;">{{child_name}}&rsquo;s week</div>
+      <div class="em-sub" style="font-size:15px; line-height:1.5; margin-top:6px; color:#5E5168;">Hi {{parent_name}}, here&rsquo;s a gentle snapshot of her progress. You&rsquo;ll never see her private diary notes.</div>
+    </td>
+  </tr>
+</table>
+
+<!-- Progress Bar Card -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:16px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:18px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:15px; font-weight:800;">
+        <tr>
+          <td class="em-ink" style="color:#2E2240;">{{units_done}} of {{units_total}} lessons done</td>
+          <td align="right" class="em-accent" style="color:#A8365A;">{{progress_pct}}%</td>
+        </tr>
+      </table>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:10px; background-color:#EFE6EA; border-radius:999px; overflow:hidden;">
+        <tr>
+          <td width="{{progress_pct}}%" style="height:12px; background:linear-gradient(90deg,#8E7CC3,#F28AAE); border-radius:999px; font-size:1px; line-height:1px;">&nbsp;</td>
+          <td>&nbsp;</td>
+        </tr>
+      </table>
+      {{#if next_lesson_label}}
+      <div class="em-sub" style="font-size:13.5px; color:#5E5168; margin-top:10px;">Next up &middot; <strong class="em-ink" style="color:#2E2240;">{{next_lesson_label}}</strong></div>
+      {{/if}}
+    </td>
+  </tr>
+</table>
+
+{{#if talk_question}}
+<!-- Talk Tonight Prompt -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FFF1F5; border-radius:18px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:18px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">TALK TONIGHT</div>
+      <div class="em-ink" style="font-size:19px; font-weight:700; line-height:1.35; margin-top:6px; color:#2E2240;">&ldquo;{{talk_question}}&rdquo;</div>
+      {{#if talk_hint}}
+      <div class="em-sub" style="font-size:13.5px; color:#5E5168; margin-top:6px;">{{talk_hint}}</div>
+      {{/if}}
+    </td>
+  </tr>
+</table>
+{{/if}}
+
+<!-- Primary CTA -->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td>
+      <a href="{{progress_link}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        See her progress
+      </a>
+    </td>
+  </tr>
+</table>

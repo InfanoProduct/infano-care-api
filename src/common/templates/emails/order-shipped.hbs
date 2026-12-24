@@ -1,132 +1,109 @@
-<div class="content">
-  <!-- Transit Custom Vector SVG Animation -->
-  <div style="text-align: center; margin: 15px 0 25px 0;">
-    <img src="{{IMAGE_BASE_URL}}/assets/Shopping-bag.gif" alt="Order Shipped" style="width: 120px; height: auto; display: inline-block;" />
-  </div>
+<!-- Hero Card (E15 Shipped) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#EEE8FB; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">ON THE WAY</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:28px; line-height:1.15; margin-top:4px; color:#2E2240;">Your order has shipped, {{parent_name}}!</div>
+      <div class="em-sub" style="font-size:15.5px; line-height:1.5; margin-top:6px; color:#5E5168;">Order <strong class="em-ink" style="color:#2E2240;">{{order_id}}</strong> is on its way to you.</div>
+    </td>
+  </tr>
+</table>
 
-  <div style="text-align: center; margin-bottom: 30px;">
-    <h1
-      style="font-family: 'Poppins', sans-serif; font-size: 26px; color: #1F2937; margin: 0 0 10px 0; font-weight: 700; letter-spacing: -0.5px;">
-      Your Package is on the Way! 🚀</h1>
-    <p style="font-size: 15px; color: #4B5563; margin: 0; line-height: 1.5;">Great news! Your Infano Care order
-      <strong>#{{order_id}}</strong> has been dispatched and is traveling to you.
-    </p>
-  </div>
+<!-- 5-Step Order Tracker (Step 3: Shipped) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px;">
+  <tr>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Confirmed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Packed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:800; color:#2E2240; margin-top:6px;">Shipped</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Out for delivery</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#FFFFFF; border:3px solid #EFE6EA; margin:0 auto;"></div>
+      <div class="em-sub" style="font-size:11.5px; font-weight:600; color:#5E5168; margin-top:6px;">Delivered</div>
+    </td>
+  </tr>
+</table>
 
-  <p
-    style="font-size: 16px; font-weight: 600; color: #111827; margin-bottom: 12px; font-family: 'Poppins', sans-serif;">
-    Hi {{parent_name}},</p>
-  <p style="font-size: 15px; color: #4B5563; line-height: 1.6; margin-top: 0; margin-bottom: 30px;">Our shipping partner
-    has picked up your package. You can monitor its delivery status in real-time below.</p>
+<!-- Tracking Details KV Card -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:14px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:6px 16px;">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14.5px;">
+        <tr>
+          <td class="em-sub em-line" style="color:#5E5168; padding:10px 0; border-bottom:1px solid #EFE6EA;">Courier</td>
+          <td align="right" class="em-ink em-line" style="font-weight:700; color:#2E2240; padding:10px 0; border-bottom:1px solid #EFE6EA;">{{courier_name}}</td>
+        </tr>
+        {{#if has_awb}}
+        <tr>
+          <td class="em-sub em-line" style="color:#5E5168; padding:10px 0; border-bottom:1px solid #EFE6EA;">Tracking ID</td>
+          <td align="right" class="em-ink em-line" style="font-family:'Courier New', monospace; font-weight:700; color:#2E2240; padding:10px 0; border-bottom:1px solid #EFE6EA;">{{tracking_id}}</td>
+        </tr>
+        {{/if}}
+        <tr>
+          <td class="em-sub" style="color:#5E5168; padding:10px 0;" valign="top">Delivering to</td>
+          <td align="right" class="em-ink" style="font-weight:700; color:#2E2240; padding:10px 0; line-height:1.45;">{{shipping_address.name}}<br>{{shipping_address.full_address}}</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
 
-  <!-- Tracking Details Card -->
-  <div
-    style="background-color: #FAF8FD; border: 1px solid #F3E8FF; border-radius: 12px; padding: 22px 24px; margin-bottom: 35px; text-align: center; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
-    <p
-      style="margin: 0; color: #6B7280; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.8px;">
-      Shipping Carrier</p>
-    <p style="margin: 4px 0 0 0; font-size: 16px; font-weight: 700; color: #1F2937;">{{courier_name}}</p>
-
-    <div style="margin: 15px 0;">
-      <p
-        style="margin: 0; color: #6B7280; font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; font-weight: 600;">
-        Tracking Number</p>
-      <div
-        style="margin-top: 6px; display: inline-block; background-color: #FFFFFF; border: 1px solid #E9D5FF; padding: 6px 14px; border-radius: 8px; font-family: 'Geist Mono', 'Courier New', monospace; font-size: 15px; font-weight: 700; color: #7B1FA2; letter-spacing: 0.5px;">
-        {{tracking_id}}
-      </div>
-    </div>
-
-    <div style="margin-top: 15px;">
-      <a href="{{tracking_url}}" class="button" style="margin: 0;">Track My Package</a>
-    </div>
-  </div>
-
-  <!-- Stepper Tracker -->
-  <div style="margin-bottom: 35px;">
-    <h3
-      style="text-align: center; margin-bottom: 20px; font-family: 'Poppins', sans-serif; font-size: 14px; font-weight: 650; color: #4B5563; text-transform: uppercase; letter-spacing: 0.5px;">
-      Delivery Progress</h3>
-    <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 20px 0 10px;">
-      <tr>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle completed">
-            <img src="https://img.icons8.com/ios-filled/50/ffffff/checkmark--v1.png" alt="Done"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-        <td style="vertical-align: middle; padding: 0;">
-          <div class="tracker-line completed"></div>
-        </td>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle current">
-            <img src="https://img.icons8.com/ios-filled/50/ffffff/truck.png" alt="Shipped"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-        <td style="vertical-align: middle; padding: 0;">
-          <div class="tracker-line"></div>
-        </td>
-        <td align="center" width="15%" style="vertical-align: middle;">
-          <div class="tracker-circle">
-            <img src="https://img.icons8.com/ios-filled/50/9CA3AF/box.png" alt="Delivered"
-              style="display: block; margin: 11px auto 0;">
-          </div>
-        </td>
-      </tr>
-      <tr>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label completed">Ordered</span>
-        </td>
-        <td>&nbsp;</td>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label current">Shipped</span>
-        </td>
-        <td>&nbsp;</td>
-        <td align="center" style="padding-top: 8px; vertical-align: top;">
-          <span class="tracker-label">Delivered</span>
-        </td>
-      </tr>
-    </table>
-  </div>
-
-  <!-- Items In Shipment -->
-  <div
-    style="border: 1px solid #E5E7EB; border-radius: 12px; padding: 0 24px; margin-bottom: 35px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
-    <h3
-      style="margin: 0; padding: 20px 0 12px 0; border-bottom: 1px solid #F3F4F6; font-family: 'Poppins', sans-serif; font-size: 15px; font-weight: 600; color: #1F2937;">
-      Items in this Shipment</h3>
-    <table style="width: 100%; border-collapse: collapse;">
+<!-- Items List -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:14px; margin-bottom:22px;">
+  <tr>
+    <td style="padding:14px 16px;">
       {{#each order_items}}
-      <tr>
-        <td style="padding: 16px 0; border-bottom: 1px solid #F3F4F6; width: 64px;">
-          <img src="{{#if this.image_url}}{{this.image_url}}{{else}}https://infano.care/Page-1.png{{/if}}" alt="{{this.title}}"
-            style="width: 48px; height: auto; border-radius: 6px; border: 1px solid #E5E7EB; display: block;" onerror="this.src='https://infano.care/Page-1.png';">
-        </td>
-        <td style="padding: 16px 12px; border-bottom: 1px solid #F3F4F6; vertical-align: middle;">
-          <p style="margin: 0; font-weight: 600; color: #1F2937; font-size: 14px; line-height: 1.4;">{{this.title}}</p>
-          <p style="margin: 4px 0 0 0; font-size: 12px; color: #6B7280; font-weight: 500;">Quantity: {{this.quantity}}
-          </p>
-        </td>
-      </tr>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:8px;">
+        <tr>
+          <td width="52" valign="middle">
+            {{#if this.image_url}}
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" style="display:block; width:40px; height:auto; max-height:56px; border-radius:6px; border:0;">
+            {{else}}
+              <div style="width:40px; height:50px; border-radius:6px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
+            {{/if}}
+          </td>
+          <td valign="middle" class="em-ink" style="font-size:14.5px; font-weight:700; color:#2E2240;">{{this.title}}</td>
+          <td align="right" valign="middle" class="em-sub" style="font-size:13px; color:#5E5168;">Qty: {{this.quantity}}</td>
+        </tr>
+      </table>
       {{/each}}
-    </table>
-  </div>
+    </td>
+  </tr>
+</table>
 
-  <!-- Shipping Address Card -->
-  <div
-    style="background-color: #FAF9FB; border: 1px solid #F3E8FF; border-radius: 12px; padding: 20px; margin-bottom: 30px;">
-    <h4
-      style="margin: 0 0 10px 0; font-family: 'Poppins', sans-serif; font-size: 12px; color: #9C27B0; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 600;">
-      📍 Delivery Destination</h4>
-    <p style="margin: 0; color: #374151; font-size: 13.5px; line-height: 1.5; font-weight: 550;">
-      {{shipping_address.name}}</p>
-    <p style="margin: 4px 0 0 0; color: #6B7280; font-size: 13px; line-height: 1.5;">{{shipping_address.full_address}}
-    </p>
-  </div>
-
-  <div class="help-section">
-    <p style="margin: 0;">Have queries about your shipment? Reply to this email or visit our <a
-        href="https://infano.care/support">Support Center</a>.</p>
-  </div>
-</div>
+<!-- Primary & Secondary CTAs -->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    {{#if has_awb}}
+    <td style="padding-right:10px; padding-bottom:8px;">
+      <a href="{{tracking_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 26px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15px; text-decoration:none;">
+        Track on Delhivery
+      </a>
+    </td>
+    {{#if track_order_url}}
+    <td style="padding-bottom:8px;">
+      <a href="{{track_order_url}}" class="em-btn" style="display:inline-block; padding:12px 22px; border-radius:999px; border:2px solid #5A4385; background-color:#FFFFFF; color:#5A4385; font-weight:800; font-size:14.5px; text-decoration:none;">
+        View on dashboard
+      </a>
+    </td>
+    {{/if}}
+    {{else}}
+    <td>
+      <a href="{{#if track_order_url}}{{track_order_url}}{{else}}{{tracking_url}}{{/if}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        Track my order
+      </a>
+    </td>
+    {{/if}}
+  </tr>
+</table>

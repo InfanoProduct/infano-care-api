@@ -49,7 +49,9 @@ export class ShopController {
 
   static async createOrder(req: Request, res: Response, next: NextFunction) {
     try {
-      const order = await ShopService.createOrder(req.body);
+      const authUserId = (req as any).userId || (req as any).user?.id;
+      const safeBody = { ...req.body, userId: authUserId || undefined };
+      const order = await ShopService.createOrder(safeBody);
       res.status(201).json(order);
     } catch (error: any) {
       console.error("[createOrder] Error:", error?.message, error?.statusCode, error?.error);
@@ -61,16 +63,10 @@ export class ShopController {
     }
   }
 
-  static async payWithCard(req: Request, res: Response, next: NextFunction) {
-    try {
-      const order = await ShopService.payWithCardDirect(req.body);
-      res.status(200).json(order);
-    } catch (error: any) {
-      console.error("[payWithCard] Error:", error?.message);
-      res.status(error?.statusCode || 400).json({
-        message: error?.message || "Card payment processing failed",
-      });
-    }
+  static async payWithCard(_req: Request, res: Response, _next: NextFunction) {
+    return res.status(410).json({
+      message: "Direct card submission is disabled for PCI security. Please use PayPal or Razorpay hosted checkout.",
+    });
   }
 
   static async verifyPayment(req: Request, res: Response, next: NextFunction) {
@@ -88,7 +84,10 @@ export class ShopController {
       if (!signature) {
         return res.status(400).json({ message: "Missing Razorpay signature" });
       }
-      const result = await ShopService.handleWebhook(JSON.stringify(req.body), signature);
+      const rawPayload = Buffer.isBuffer((req as any).rawBody)
+        ? (req as any).rawBody.toString("utf8")
+        : JSON.stringify(req.body);
+      const result = await ShopService.handleWebhook(rawPayload, signature);
       res.status(200).json(result);
     } catch (error) {
       next(error);

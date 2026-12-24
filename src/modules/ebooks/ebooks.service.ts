@@ -325,6 +325,18 @@ export class EbooksService {
     }
 
     if (event.type === "badge_earned" && event.badge) {
+      const VALID_EBOOK_BADGE = /^[a-z0-9][a-z0-9_-]{1,40}$/i;
+      if (!VALID_EBOOK_BADGE.test(event.badge)) {
+        throw new AppError("Invalid badge identifier", 400);
+      }
+      // Cap total distinct eBook badge awards per learner per book to prevent unlimited petal farming
+      const awardCount = await prisma.ebookBadgeAward.count({
+        where: { learnerId: learner.id, bookSlug },
+      });
+      if (awardCount >= 16) {
+        return { recorded: true, capped: true };
+      }
+
       const earnedAt = Number.isNaN(Date.parse(event.at)) ? new Date() : new Date(event.at);
       const existing = await prisma.ebookBadgeAward.findUnique({
         where: {

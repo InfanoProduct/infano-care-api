@@ -40,7 +40,7 @@ function getGoogleCategory(type: string): { id: string; label: string } {
 
 export async function buildMerchantFeedXml(
   siteBaseUrl = process.env.FRONTEND_URL || "https://infano.care",
-  apiBaseUrl = process.env.API_PUBLIC_URL || "https://api-dev.infano.care"
+  apiBaseUrl = process.env.API_PUBLIC_URL || "https://api.infano.care"
 ): Promise<string> {
   const cleanSiteBase = siteBaseUrl.replace(/\/+$/, "");
   const cleanApiBase = apiBaseUrl.replace(/\/+$/, "");

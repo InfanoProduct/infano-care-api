@@ -1,140 +1,79 @@
-<div class="content">
-  <!-- Arrival Custom Vector SVG Animation -->
-  <div style="text-align: center; margin: 15px 0 25px 0;">
-    <img src="https://api.infano.care/uploads/assets/order-delivered.gif" width="130" height="120"
-      alt="Order Delivered Animation" style="display: inline-block; border: none; outline: none;">
-  </div>
+<!-- Hero Card (E16 Delivered) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-hero" style="background-color:#EEF7F0; border-radius:18px; margin-bottom:20px;">
+  <tr>
+    <td style="padding:22px;">
+      <div class="em-accent" style="font-size:12px; font-weight:800; letter-spacing:0.14em; color:#A8365A; text-transform:uppercase;">DELIVERED</div>
+      <div class="em-ink" style="font-family:'Baloo 2', Arial, sans-serif; font-weight:800; font-size:28px; line-height:1.15; margin-top:4px; color:#2E2240;">Your order has arrived, {{parent_name}}!</div>
+      <div class="em-sub" style="font-size:15.5px; line-height:1.5; margin-top:6px; color:#5E5168;">Order <strong class="em-ink" style="color:#2E2240;">{{order_id}}</strong> has been delivered. We hope she loves it.</div>
+    </td>
+  </tr>
+</table>
 
-  <div style="text-align: center; margin-bottom: 30px;">
-    <h1
-      style="font-family: 'Poppins', sans-serif; font-size: 26px; color: #1F2937; margin: 0 0 10px 0; font-weight: 700; letter-spacing: -0.5px;">
-      Your Gigi-Book Has Arrived! 🎁</h1>
-    <p style="font-size: 15px; color: #4B5563; margin: 0; line-height: 1.5;">Exciting news! Your order
-      <strong>#{{order_id}}</strong> has been successfully delivered.</p>
-  </div>
+<!-- 5-Step Order Tracker (All Complete) -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:22px;">
+  <tr>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Confirmed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Packed</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Shipped</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#5A4385; border:3px solid #5A4385; margin:0 auto;"></div>
+      <div class="em-ink" style="font-size:11.5px; font-weight:700; color:#2E2240; margin-top:6px;">Out for delivery</div>
+    </td>
+    <td width="20%" align="center" valign="top">
+      <div style="width:24px; height:24px; border-radius:50%; background-color:#2F6B3B; border:3px solid #2F6B3B; margin:0 auto;"></div>
+      <div style="font-size:11.5px; font-weight:800; color:#2F6B3B; margin-top:6px;">Delivered</div>
+    </td>
+  </tr>
+</table>
 
-  <p
-    style="font-size: 16px; font-weight: 600; color: #111827; margin-bottom: 12px; font-family: 'Poppins', sans-serif;">
-    Hi {{parent_name}},</p>
-  <p style="font-size: 15px; color: #4B5563; line-height: 1.6; margin-top: 0; margin-bottom: 30px;">We are thrilled to
-    be part of your daughter's wellness journey. We hope she finds this guide both supportive and empowering.</p>
-
-  <!-- Stepper Tracker -->
-  <div style="margin-bottom: 35px;">
-    <h3
-      style="text-align: center; margin-bottom: 16px; font-family: 'Poppins', sans-serif; font-size: 13px; font-weight: 600; color: #4B5563; text-transform: uppercase; letter-spacing: 0.8px;">
-      Delivery Complete</h3>
-    <table class="tracker-table" cellpadding="0" cellspacing="0">
-      <tr>
-        <!-- Step 1: Ordered (completed) -->
-        <td class="tracker-td">
-          <span class="tracker-line-right" style="visibility: hidden;"></span>
-          <span class="tracker-circle completed" style="display:inline-block;"><img
-              src="https://img.icons8.com/ios-filled/50/ffffff/checkmark--v1.png" alt="Done"></span>
-          <span class="tracker-line-right completed"></span>
-        </td>
-        <!-- Step 2: Shipped (completed) -->
-        <td class="tracker-td">
-          <span class="tracker-line-left completed"></span>
-          <span class="tracker-circle completed" style="display:inline-block;"><img
-              src="https://img.icons8.com/ios-filled/50/ffffff/checkmark--v1.png" alt="Done"></span>
-          <span class="tracker-line-right completed"></span>
-        </td>
-        <!-- Step 3: Delivered (current) -->
-        <td class="tracker-td">
-          <span class="tracker-line-left completed"></span>
-          <span class="tracker-circle current" style="display:inline-block;"><img
-              src="https://img.icons8.com/ios-filled/50/ffffff/box.png" alt="Delivered"></span>
-          <span class="tracker-line-left" style="visibility: hidden;"></span>
-        </td>
-      </tr>
-      <tr>
-        <td class="tracker-td"><span class="tracker-label completed">Ordered</span></td>
-        <td class="tracker-td"><span class="tracker-label completed">Shipped</span></td>
-        <td class="tracker-td"><span class="tracker-label current">Delivered</span></td>
-      </tr>
-    </table>
-  </div>
-
-  <div style="margin: 25px 0 40px; text-align: center;">
-    <a href="{{explore_url}}" class="button">Explore the Companion Guide</a>
-  </div>
-
-  <!-- Getting Started Cards -->
-  <div
-    style="background-color: #FAF8FD; border: 1px solid #F3E8FF; border-radius: 12px; padding: 24px; margin-bottom: 35px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
-    <h3
-      style="margin: 0 0 15px 0; font-family: 'Poppins', sans-serif; font-size: 15px; font-weight: 700; color: #7B1FA2; display: flex; items: center; gap: 8px;">
-      ✨ Getting Started with the Gigi-Book
-    </h3>
-    <p style="margin: 0 0 20px 0; font-size: 13.5px; color: #4B5563; line-height: 1.5;">
-      To make the most of this wellness guide, we recommend starting with these gentle steps together:
-    </p>
-
-    <table style="width: 100%; border-collapse: collapse;">
-      <tr>
-        <td style="vertical-align: top; padding-bottom: 16px; width: 32px;">
-          <div
-            style="background-color: #7B1FA2; color: #FFFFFF; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px; font-size: 12px; font-weight: 700;">
-            1</div>
-        </td>
-        <td
-          style="vertical-align: top; padding-bottom: 16px; padding-left: 12px; font-size: 14px; color: #4B5563; line-height: 1.5;">
-          <strong style="color: #1F2937;">Open it together:</strong> Set aside a quiet, comfortable moment to sit and
-          unwrap the book together.
-        </td>
-      </tr>
-      <tr>
-        <td style="vertical-align: top; padding-bottom: 16px; width: 32px;">
-          <div
-            style="background-color: #7B1FA2; color: #FFFFFF; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px; font-size: 12px; font-weight: 700;">
-            2</div>
-        </td>
-        <td
-          style="vertical-align: top; padding-bottom: 16px; padding-left: 12px; font-size: 14px; color: #4B5563; line-height: 1.5;">
-          <strong style="color: #1F2937;">Start with the "About Me" page:</strong> Let her customize her guide. It
-          builds immediate ownership and excitement.
-        </td>
-      </tr>
-      <tr>
-        <td style="vertical-align: top; width: 32px;">
-          <div
-            style="background-color: #7B1FA2; color: #FFFFFF; width: 24px; height: 24px; border-radius: 50%; text-align: center; line-height: 24px; font-size: 12px; font-weight: 700;">
-            3</div>
-        </td>
-        <td style="vertical-align: top; padding-left: 12px; font-size: 14px; color: #4B5563; line-height: 1.5;">
-          <strong style="color: #1F2937;">Let her set the pace:</strong> There is absolutely no rush. Let her read,
-          doodle, and process the topics on her own time.
-        </td>
-      </tr>
-    </table>
-  </div>
-
-  <!-- Items Delivered Card Table -->
-  <div
-    style="border: 1px solid #E5E7EB; border-radius: 12px; padding: 0 24px; margin-bottom: 30px; box-shadow: 0 1px 3px rgba(0,0,0,0.02);">
-    <h3
-      style="margin: 0; padding: 20px 0 12px 0; border-bottom: 1px solid #F3F4F6; font-family: 'Poppins', sans-serif; font-size: 15px; font-weight: 600; color: #1F2937;">
-      Delivered Summary</h3>
-    <table style="width: 100%; border-collapse: collapse;">
+<!-- Delivered Items -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" class="em-soft" style="background-color:#FBF7F4; border-radius:14px; margin-bottom:18px;">
+  <tr>
+    <td style="padding:14px 16px;">
       {{#each order_items}}
-      <tr>
-        <td style="padding: 16px 0; border-bottom: 1px solid #F3F4F6; width: 64px;">
-          <img src="{{#if this.image_url}}{{this.image_url}}{{else}}https://infano.care/Page-1.png{{/if}}" alt="{{this.title}}"
-            style="width: 48px; height: auto; border-radius: 6px; border: 1px solid #E5E7EB; display: block;" onerror="this.src='https://infano.care/Page-1.png';">
-        </td>
-        <td style="padding: 16px 12px; border-bottom: 1px solid #F3F4F6; vertical-align: middle;">
-          <p style="margin: 0; font-weight: 600; color: #1F2937; font-size: 14px; line-height: 1.4;">{{this.title}}</p>
-          <p style="margin: 4px 0 0 0; font-size: 12px; color: #6B7280; font-weight: 500;">Quantity: {{this.quantity}}
-          </p>
-        </td>
-      </tr>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:8px;">
+        <tr>
+          <td width="52" valign="middle">
+            {{#if this.image_url}}
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" height="50" style="display:block; width:40px; height:50px; border-radius:6px; object-fit:cover;">
+            {{else}}
+              <div style="width:40px; height:50px; border-radius:6px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
+            {{/if}}
+          </td>
+          <td valign="middle" class="em-ink" style="font-size:14.5px; font-weight:700; color:#2E2240;">{{this.title}}</td>
+          <td align="right" valign="middle" class="em-sub" style="font-size:13px; color:#5E5168;">Qty: {{this.quantity}}</td>
+        </tr>
+      </table>
       {{/each}}
-    </table>
-  </div>
+    </td>
+  </tr>
+</table>
 
-  <div class="help-section">
-    <p style="margin: 0;">Have feedback or thoughts to share? Reply to this email or visit our <a
-        href="https://infano.care/support">Support Center</a>.</p>
-  </div>
-</div>
+<!-- Damage Replacement Note -->
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#EAF3FB; border-radius:14px; margin-bottom:22px;">
+  <tr>
+    <td style="padding:14px 16px; font-size:14px; line-height:1.5; color:#1F4A6E;">
+      If your book arrived damaged, misprinted, or isn&rsquo;t what you ordered, tell us within 48 hours of delivery with a photo and we&rsquo;ll replace it free of charge.
+    </td>
+  </tr>
+</table>
+
+<!-- Primary CTA -->
+<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+  <tr>
+    <td>
+      <a href="{{explore_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        Explore more on Infano
+      </a>
+    </td>
+  </tr>
+</table>

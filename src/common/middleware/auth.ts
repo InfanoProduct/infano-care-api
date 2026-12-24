@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import jwt from "jsonwebtoken";
 import { AppError } from "./errorHandler.js";
+import { env } from "../../config/env.js";
 
 export const authenticate = (req: Request, res: Response, next: NextFunction) => {
   const authHeader = req.headers.authorization;
@@ -17,7 +18,7 @@ export const authenticate = (req: Request, res: Response, next: NextFunction) =>
     return next(new AppError("Authentication required", 401));
   }
 
-  const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
+  const JWT_ACCESS_SECRET = env.JWT_ACCESS_SECRET;
 
   try {
     const decoded = jwt.verify(token, JWT_ACCESS_SECRET) as any;
@@ -47,7 +48,7 @@ export const optionalAuthenticate = (req: Request, res: Response, next: NextFunc
     return next();
   }
 
-  const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || "infano_access_secret_dev";
+  const JWT_ACCESS_SECRET = env.JWT_ACCESS_SECRET;
 
   try {
     const decoded = jwt.verify(token, JWT_ACCESS_SECRET) as any;

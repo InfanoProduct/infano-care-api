@@ -79,7 +79,7 @@ export type NotificationEvent =
         isFreeDelivery?: boolean;
         trackOrderUrl: string;
         viewOrderUrl?: string;
-        bookTitle: string;
+        productTitle: string;
         hasPhysicalItems?: boolean;
         hasDigitalItems?: boolean;
       };
@@ -95,11 +95,12 @@ export type NotificationEvent =
         orderId: string;
         courierName: string;
         trackingId: string;
+        hasAwb?: boolean;
         deliveryDate: string;
         shippingAddress: { name: string; full_address: string };
         orderItems: { title: string; quantity: number; image_url?: string }[];
         trackOrderUrl: string;
-        trackingUrl: string;
+        trackingUrl?: string | null;
       };
     }
   | {
