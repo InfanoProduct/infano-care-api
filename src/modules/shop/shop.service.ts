@@ -22,7 +22,7 @@ const razorpay = new Razorpay({
   key_secret: env.RAZORPAY_KEY_SECRET || "",
 });
 
-const GST_RATE = 0.05; // 5% for books
+const DIGITAL_GST_RATE = 0.18; // 18% GST for eBooks/PDFs (OIDAR/Service) & digital courses (SAC 999293/999294). Printed books (HSN 4901) are 0% Exempt.
 
 function getPhoneMatchVariants(phone?: string | null): string[] {
   if (!phone) return [];
@@ -139,6 +139,7 @@ export class ShopService {
 
     let product = await prisma.product.findFirst({
       where: {
+        isActive: true,
         OR: [
           { id },
           { slug: id }
@@ -227,7 +228,8 @@ export class ShopService {
   }) {
     const result = await prisma.$transaction(async (tx) => {
       // Resolve valid userId by explicit auth user first, then by canonical phone identity.
-      let resolvedUserId: string | undefined = undefined;
+    let resolvedUserId: string | undefined = undefined;
+    // Note: authenticated userId is supplied from JWT middleware by the controller (never blindly trusted from public req.body)
       if (data.userId && typeof data.userId === "string" && data.userId.trim() !== "" && data.userId !== "null" && data.userId !== "undefined") {
         const userExists = await tx.user.findUnique({
           where: { id: data.userId }
@@ -244,28 +246,13 @@ export class ShopService {
         }
       }
 
-      // Parse country from input or comments
+      // Use Zod-validated country and derive currency strictly server-side (prevents currency arbitrage)
       let country = (data.country || "IN").toUpperCase();
-      if (data.comments) {
-        try {
-          const parsed = JSON.parse(data.comments);
-          if (parsed && typeof parsed === "object" && parsed.country) {
-            country = String(parsed.country).toUpperCase();
-          } else if (typeof parsed === "string") {
-            country = parsed.toUpperCase();
-          }
-        } catch (e) {
-          if (typeof data.comments === "string") {
-            const cleaned = data.comments.trim().toUpperCase();
-            if (cleaned === "US" || cleaned === "UK" || cleaned === "GB" || cleaned === "IN") {
-              country = cleaned === "GB" ? "UK" : cleaned;
-            }
-          }
-        }
-      }
+      if (country === "GB") country = "UK";
+      if (country !== "IN" && country !== "US" && country !== "UK") country = "IN";
 
-      const resolvedCurrency = (data.currency || (country === "US" ? "USD" : (country === "UK" || country === "GB") ? "GBP" : "INR")).toUpperCase();
-      const isInternational = country === "US" || country === "UK" || country === "GB";
+      const resolvedCurrency = country === "US" ? "USD" : country === "UK" ? "GBP" : "INR";
+      const isInternational = country === "US" || country === "UK";
 
       // Generate order ID
       const orderId = uuidv4();
@@ -282,7 +269,7 @@ export class ShopService {
               orderStatus: { not: "CANCELLED" },
               OR: [
                 { paymentStatus: PaymentStatus.COMPLETED },
-                { paymentMethod: PaymentMethod.COD },
+                { paymentMethod: PaymentMethod.COD, orderStatus: OrderStatus.DELIVERED },
               ],
             },
             include: {
@@ -301,6 +288,30 @@ export class ShopService {
           }),
         ]);
 
+        // Pre-fetch catalog prices for component slugs inside past combos for proportional credit weighting
+        const pastComboSlugs = new Set<string>();
+        for (const pastOrder of pastOrders) {
+          for (const pastItem of pastOrder.items) {
+            const p = pastItem.product;
+            if (p?.type === ProductType.COMBO && Array.isArray(p.bundleItems)) {
+              for (const part of p.bundleItems as any[]) {
+                const s = String(part?.slug || "").trim();
+                if (s) pastComboSlugs.add(s);
+              }
+            }
+          }
+        }
+        const pastSlugCatalogPrice = new Map<string, number>();
+        if (pastComboSlugs.size > 0) {
+          const componentProds = await tx.product.findMany({
+            where: { slug: { in: Array.from(pastComboSlugs) } },
+            select: { slug: true, price: true },
+          });
+          for (const cp of componentProds) {
+            if (cp.slug) pastSlugCatalogPrice.set(cp.slug, Number(cp.price || 0));
+          }
+        }
+
         for (const pastOrder of pastOrders) {
           for (const pastItem of pastOrder.items) {
             const p = pastItem.product;
@@ -311,12 +322,17 @@ export class ShopService {
             if (p.type === ProductType.COMBO && Array.isArray(p.bundleItems)) {
               const parts = p.bundleItems as any[];
               if (parts.length > 0) {
-                const perPart = Number(pastItem.price || 0) / parts.length;
+                const paidTotal = Number(pastItem.price || 0);
+                const catalogTotal = parts.reduce(
+                  (sum, part) => sum + (pastSlugCatalogPrice.get(String(part?.slug || "").trim()) || 0),
+                  0
+                );
                 for (const part of parts) {
                   const s = String(part?.slug || "").trim();
-                  if (s && !ownedSlugPaidMap.has(s)) {
-                    ownedSlugPaidMap.set(s, perPart);
-                  }
+                  if (!s || ownedSlugPaidMap.has(s)) continue;
+                  const partCatalog = pastSlugCatalogPrice.get(s) || 0;
+                  const allocated = catalogTotal > 0 ? (partCatalog / catalogTotal) * paidTotal : paidTotal / parts.length;
+                  ownedSlugPaidMap.set(s, Math.round(allocated * 100) / 100);
                 }
               }
             }
@@ -324,14 +340,27 @@ export class ShopService {
         }
 
         if (pastCourseEnrollments.length > 0) {
+          const enrolledByCourseId = new Map<string, number>();
+          for (const enr of pastCourseEnrollments) {
+            if (enr.courseId) {
+              enrolledByCourseId.set(
+                enr.courseId,
+                Math.max(enrolledByCourseId.get(enr.courseId) ?? 0, Number(enr.pricePaid || 0))
+              );
+            }
+          }
           const courseProducts = await tx.product.findMany({
-            where: { type: ProductType.COURSE, isActive: true },
-            select: { slug: true, price: true },
+            where: {
+              type: ProductType.COURSE,
+              isActive: true,
+              courseId: { in: Array.from(enrolledByCourseId.keys()) },
+            },
+            select: { slug: true, price: true, courseId: true },
           });
-          const enrolledPaid = Number(pastCourseEnrollments[0]?.pricePaid || 0);
           for (const cp of courseProducts) {
             if (cp.slug && !ownedSlugPaidMap.has(cp.slug)) {
-              ownedSlugPaidMap.set(cp.slug, enrolledPaid > 0 ? enrolledPaid : Number(cp.price || 0));
+              const paid = cp.courseId ? (enrolledByCourseId.get(cp.courseId) ?? 0) : 0;
+              ownedSlugPaidMap.set(cp.slug, paid > 0 ? paid : Number(cp.price || 0));
             }
           }
         }
@@ -341,14 +370,30 @@ export class ShopService {
       let subtotal = 0;
       let hasPhysicalItems = false;
       const orderItems: { productId: string; quantity: number; price: number }[] = [];
+      const taxLineMeta: { lineTotal: number; product: any; activeBundleItems: any[] }[] = [];
       const fetchedProducts: any[] = [];
       const bookTitles: Record<string, string> = {};
       const bookImageUrls: Record<string, string> = {};
 
-      for (const item of data.items) {
-        const pid = (item.productId || item.bookId) as string;
+      // Aggregate duplicate product lines before checking isActive / stock / max quantity
+      const aggregatedItemsMap = new Map<string, number>();
+      for (const rawItem of data.items) {
+        const pid = (rawItem.productId || rawItem.bookId) as string;
+        const qty = Math.floor(Number(rawItem.quantity));
+        if (!pid || !Number.isFinite(qty) || qty < 1) {
+          throw new AppError("Invalid order item or quantity.", 400);
+        }
+        const nextQty = (aggregatedItemsMap.get(pid) ?? 0) + qty;
+        if (nextQty > 50) {
+          throw new AppError("Maximum quantity per item is 50.", 400);
+        }
+        aggregatedItemsMap.set(pid, nextQty);
+      }
+
+      for (const [pid, qty] of aggregatedItemsMap.entries()) {
+        const item = { productId: pid, quantity: qty };
         const product = await tx.product.findUnique({ where: { id: pid } });
-        if (!product) throw new AppError(`Product not found: ${pid}`, 404);
+        if (!product || !product.isActive) throw new AppError(`Product not found: ${pid}`, 404);
         if (product.format !== ProductFormat.DIGITAL && product.stock < item.quantity) {
           throw new AppError(`Out of stock: ${product.title}`, 400);
         }
@@ -363,6 +408,10 @@ export class ShopService {
         const remainingBundleItems = isComboUpgrade
           ? bundleList.filter((b) => !ownedSlugPaidMap.has(String(b?.slug || "").trim()))
           : bundleList;
+
+        if (isComboUpgrade && remainingBundleItems.length === 0) {
+          throw new AppError(`You already own every item in ${product.title}.`, 400);
+        }
 
         const itemIsPhysical =
           product.type === ProductType.COMBO && bundleList.length > 0
@@ -408,6 +457,11 @@ export class ShopService {
           quantity: item.quantity,
           price: itemPrice,
         });
+        taxLineMeta.push({
+          lineTotal: itemPrice * item.quantity,
+          product,
+          activeBundleItems: remainingBundleItems,
+        });
       }
 
       if (!hasPhysicalItems && data.paymentMethod === PaymentMethod.COD) {
@@ -446,13 +500,92 @@ export class ShopService {
       }
 
       // 3. Calculate GST and Total
-      let taxableSubtotal = subtotal - discountAmount;
+      // GST Rates by Format (India domestic):
+      // - Printed Books (BOOK, WORKBOOK, physical-only COMBO): 0% Exempt (HSN 4901)
+      // - eBooks & PDFs (EBOOK): 18% GST (OIDAR / Service)
+      // - Digital Courses (COURSE, digital-only COMBO): 18% GST (SAC 999293 / 999294)
+      // - Hybrid COMBO: 0% on printed share, 18% inclusive on digital share
+      let taxableSubtotal = Math.max(0, Math.round((subtotal - discountAmount) * 100) / 100);
       let taxableAmount = taxableSubtotal;
       let cgstAmount = 0;
       let sgstAmount = 0;
       let gstAmount = 0;
       let deliveryCharge = 0;
       let totalAmount = taxableSubtotal;
+
+      const computeDomesticGst = async () => {
+        const discountFactor = subtotal > 0 ? Math.max(0, (subtotal - discountAmount) / subtotal) : 1;
+
+        // Gather component slugs for any hybrid combo items so we can weight by catalog price
+        const comboComponentSlugs = new Set<string>();
+        for (const meta of taxLineMeta) {
+          if (meta.product.type === ProductType.COMBO && meta.activeBundleItems.length > 0) {
+            const hasPhys = meta.activeBundleItems.some((b: any) => String(b?.format || "").toUpperCase() === "PHYSICAL");
+            const hasDig = meta.activeBundleItems.some((b: any) => String(b?.format || "").toUpperCase() === "DIGITAL");
+            if (hasPhys && hasDig) {
+              for (const b of meta.activeBundleItems) {
+                const s = String(b?.slug || "").trim();
+                if (s) comboComponentSlugs.add(s);
+              }
+            }
+          }
+        }
+
+        const slugPriceMap = new Map<string, number>();
+        if (comboComponentSlugs.size > 0) {
+          const componentProducts = await tx.product.findMany({
+            where: { slug: { in: Array.from(comboComponentSlugs) } },
+            select: { slug: true, price: true },
+          });
+          for (const cp of componentProducts) {
+            if (cp.slug) {
+              slugPriceMap.set(cp.slug, Number(cp.price || 0));
+            }
+          }
+        }
+
+        let accTaxable = 0;
+        let accGst = 0;
+
+        for (const meta of taxLineMeta) {
+          const netLine = meta.lineTotal * discountFactor;
+          const p = meta.product;
+          let digitalShare = 0;
+
+          if (p.type === ProductType.BOOK || p.type === ProductType.WORKBOOK) {
+            digitalShare = 0;
+          } else if (p.type === ProductType.EBOOK || p.type === ProductType.COURSE) {
+            digitalShare = 1;
+          } else if (p.type === ProductType.COMBO && meta.activeBundleItems.length > 0) {
+            const physItems = meta.activeBundleItems.filter((b: any) => String(b?.format || "").toUpperCase() === "PHYSICAL");
+            const digItems = meta.activeBundleItems.filter((b: any) => String(b?.format || "").toUpperCase() === "DIGITAL");
+            if (digItems.length === 0) {
+              digitalShare = 0;
+            } else if (physItems.length === 0) {
+              digitalShare = 1;
+            } else {
+              const digValue = digItems.reduce((s: number, b: any) => s + (slugPriceMap.get(String(b?.slug || "").trim()) || 0), 0);
+              const totalValue = meta.activeBundleItems.reduce((s: number, b: any) => s + (slugPriceMap.get(String(b?.slug || "").trim()) || 0), 0);
+              digitalShare = totalValue > 0 ? digValue / totalValue : digItems.length / meta.activeBundleItems.length;
+            }
+          } else {
+            digitalShare = p.format === ProductFormat.DIGITAL ? 1 : 0;
+          }
+
+          const exemptPart = netLine * (1 - digitalShare);
+          const digitalPart = netLine * digitalShare;
+          const digitalTaxable = digitalPart > 0 ? digitalPart / (1 + DIGITAL_GST_RATE) : 0;
+          const digitalGst = digitalPart - digitalTaxable;
+
+          accTaxable += exemptPart + digitalTaxable;
+          accGst += digitalGst;
+        }
+
+        taxableAmount = Math.round(accTaxable * 100) / 100;
+        gstAmount = Math.round(accGst * 100) / 100;
+        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+      };
 
       // Determine delivery charge from physical products' DB settings
       const firstPhysicalProduct = fetchedProducts.find(
@@ -461,10 +594,7 @@ export class ShopService {
 
       if (!hasPhysicalItems) {
         deliveryCharge = 0;
-        taxableAmount = Math.round((taxableSubtotal / (1 + GST_RATE)) * 100) / 100;
-        gstAmount = Math.round((taxableSubtotal - taxableAmount) * 100) / 100;
-        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
-        sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        await computeDomesticGst();
         totalAmount = taxableSubtotal;
       } else if (country === "IN") {
         const baseShipping = subtotal >= 599 ? 0 : (firstPhysicalProduct?.shippingIN ?? 0);
@@ -474,11 +604,7 @@ export class ShopService {
         } else {
           deliveryCharge = baseShipping;
         }
-        // Reverse GST calculation: Price = Taxable + (Taxable * Rate) => Taxable = Price / (1 + Rate)
-        taxableAmount = Math.round((taxableSubtotal / (1 + GST_RATE)) * 100) / 100;
-        gstAmount = Math.round((taxableSubtotal - taxableAmount) * 100) / 100;
-        cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
-        sgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+        await computeDomesticGst();
         totalAmount = taxableSubtotal + deliveryCharge;
       } else if (country === "US") {
         deliveryCharge = firstPhysicalProduct?.shippingUS ?? 0;
@@ -503,9 +629,19 @@ export class ShopService {
         }
       }
 
-      if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE) {
+      if (hasCourseAddon && data.paymentMethod === PaymentMethod.ONLINE && resolvedCurrency === "INR") {
         totalAmount += 299;
+        if (country === "IN" || !hasPhysicalItems) {
+          const addonTaxable = 299 / (1 + DIGITAL_GST_RATE);
+          const addonGst = 299 - addonTaxable;
+          taxableAmount = Math.round((taxableAmount + addonTaxable) * 100) / 100;
+          gstAmount = Math.round((gstAmount + addonGst) * 100) / 100;
+          cgstAmount = Math.round((gstAmount / 2) * 100) / 100;
+          sgstAmount = Math.round((gstAmount - cgstAmount) * 100) / 100;
+        }
       }
+
+      totalAmount = Math.max(0, Math.round(totalAmount * 100) / 100);
 
       // 4. Create payment gateway order — Razorpay for India, PayPal for US/UK
       let razorpayOrderId: string | null = null;
@@ -678,15 +814,18 @@ export class ShopService {
         });
       }
 
-      // 7. Manage Inventory for COD (physical items only)
+      // 7. Manage Inventory atomically for COD (physical items only)
       if (data.paymentMethod === PaymentMethod.COD) {
         for (const item of orderItems) {
           const prod = fetchedProducts.find((p) => p.id === item.productId);
           if (prod && prod.format !== ProductFormat.DIGITAL) {
-            await tx.product.update({
-              where: { id: item.productId },
+            const dec = await tx.product.updateMany({
+              where: { id: item.productId, stock: { gte: item.quantity } },
               data: { stock: { decrement: item.quantity } }
             });
+            if (dec.count !== 1) {
+              throw new AppError(`Out of stock: ${prod.title}`, 400);
+            }
           }
         }
       }
@@ -747,9 +886,12 @@ export class ShopService {
       userId = user.id;
     }
 
-    // Update order status to COMPLETED
-    const updatedOrder = await prisma.order.update({
-      where: { razorpayOrderId },
+    // Atomically claim completion so concurrent verify + webhook retries cannot double-fulfill
+    const claimed = await prisma.order.updateMany({
+      where: {
+        razorpayOrderId,
+        paymentStatus: { not: PaymentStatus.COMPLETED },
+      },
       data: {
         paymentStatus: PaymentStatus.COMPLETED,
         razorpayPaymentId,
@@ -757,23 +899,32 @@ export class ShopService {
         userId: userId || undefined,
       },
     });
+    if (claimed.count !== 1) {
+      return await prisma.order.findUnique({ where: { razorpayOrderId } });
+    }
+    const updatedOrder = await prisma.order.findUnique({ where: { razorpayOrderId } });
 
     // 2. Process Inventory and Coupon usage for successful Online payments
     if (order.paymentMethod === PaymentMethod.ONLINE) {
       for (const item of order.items) {
         if ((item as any).product?.format !== ProductFormat.DIGITAL) {
-          await prisma.product.update({
-            where: { id: item.productId },
+          const dec = await prisma.product.updateMany({
+            where: { id: item.productId, stock: { gte: item.quantity } },
             data: { stock: { decrement: item.quantity } }
           });
+          if (dec.count !== 1) {
+            logger.warn({ orderId: order.id, productId: item.productId, qty: item.quantity }, "[INVENTORY] Paid order exceeded available stock");
+          }
         }
       }
 
       if (order.couponId) {
-        await prisma.discountCoupon.update({
-          where: { id: order.couponId },
-          data: { usedCount: { increment: 1 } }
-        });
+        await prisma.$executeRaw`
+          UPDATE "DiscountCoupon"
+          SET "usedCount" = "usedCount" + 1
+          WHERE "id" = ${order.couponId}
+            AND ("usageLimit" IS NULL OR "usedCount" < "usageLimit")
+        `;
       }
     }
 
@@ -853,29 +1004,24 @@ export class ShopService {
   }) {
     const { razorpayOrderId, razorpayPaymentId, razorpaySignature } = data;
 
-    // Bypass verification signature check for simulated and Stripe payments
-    if (razorpayOrderId.startsWith("INT_MOCK_") || razorpayOrderId.startsWith("STRIPE_")) {
-      return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw new AppError("Payment verification is temporarily unavailable: missing gateway configuration.", 500);
     }
 
     const body = razorpayOrderId + "|" + razorpayPaymentId;
     const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
-      .update(body.toString())
+      .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
+      .update(body)
       .digest("hex");
 
-    if (expectedSignature === razorpaySignature) {
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(razorpaySignature || ""), "utf8");
+    const isValid = expectedBuf.length === actualBuf.length && crypto.timingSafeEqual(expectedBuf, actualBuf);
+
+    if (isValid) {
       return await this.completeOrder(razorpayOrderId, razorpayPaymentId, razorpaySignature);
-    } else {
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
-      }
-      throw new Error("Payment verification failed: Invalid signature");
     }
+    throw new AppError("Payment verification failed: Invalid signature", 400);
   }
 
   // ─────────────────────────────────────────────────────────────────────────────
@@ -1357,42 +1503,28 @@ export class ShopService {
       this._sendPlacedEmail({ ...updatedOrder, paymentStatus: PaymentStatus.COMPLETED } as any);
     }
 
-    // Clean up any uncaptured orphaned placeholder attempts in the last 2 hours
-    try {
-      const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
-      const orphanCondition: any = {
-        paymentStatus: PaymentStatus.PENDING,
-        paypalCaptureId: null,
-        paymentMethod: PaymentMethod.ONLINE,
-        createdAt: { gte: twoHoursAgo },
-        id: { not: order.id },
-      };
+    // Clean up only THIS user's uncaptured orphaned attempts (never delete other shoppers' pending guest orders)
+    if (userId || (guestEmail && guestEmail !== "pending_paypal@infano.care")) {
+      try {
+        const twoHoursAgo = new Date(Date.now() - 2 * 60 * 60 * 1000);
+        const orphanOr: any[] = [];
+        if (userId) orphanOr.push({ userId });
+        if (guestEmail && guestEmail !== "pending_paypal@infano.care") orphanOr.push({ guestEmail });
 
-      if (userId) {
-        orphanCondition.OR = [
-          { userId },
-          { guestEmail: "pending_paypal@infano.care" },
-          { guestEmail: guestEmail || undefined },
-        ];
-      } else if (guestEmail) {
-        orphanCondition.OR = [
-          { guestEmail: "pending_paypal@infano.care" },
-          { guestEmail },
-        ];
-      } else {
-        orphanCondition.guestEmail = "pending_paypal@infano.care";
+        const orphanCondition: any = {
+          paymentStatus: PaymentStatus.PENDING,
+          paypalCaptureId: null,
+          paymentMethod: PaymentMethod.ONLINE,
+          createdAt: { gte: twoHoursAgo },
+          id: { not: order.id },
+          OR: orphanOr,
+        };
+
+        await prisma.orderItem.deleteMany({ where: { order: orphanCondition } });
+        await prisma.order.deleteMany({ where: orphanCondition });
+      } catch (cleanErr) {
+        logger.warn({ cleanErr }, "[PAYPAL] Orphan placeholder order cleanup skipped");
       }
-
-      await prisma.orderItem.deleteMany({
-        where: {
-          order: orphanCondition,
-        },
-      });
-      await prisma.order.deleteMany({
-        where: orphanCondition,
-      });
-    } catch (cleanErr) {
-      logger.warn({ cleanErr }, "[PAYPAL] Orphan placeholder order cleanup skipped");
     }
 
     logger.info(
@@ -1535,20 +1667,34 @@ export class ShopService {
       throw new Error(`Invalid status transition from ${order.orderStatus} to ${nextStatus}`);
     }
 
-    // If cancelled, restore stock
+    // If cancelled, restore stock only for physical items whose stock was actually deducted
     if (nextStatus === OrderStatus.CANCELLED) {
-      const items = await prisma.orderItem.findMany({ where: { orderId: id } });
+      const items = await prisma.orderItem.findMany({
+        where: { orderId: id },
+        include: { product: { select: { format: true } } },
+      });
+      const shouldRestoreStock =
+        order.paymentMethod === PaymentMethod.COD || order.paymentStatus === PaymentStatus.COMPLETED;
+
       return await prisma.$transaction(async (tx) => {
-        for (const item of items) {
-          await tx.product.update({
-            where: { id: item.productId },
-            data: { stock: { increment: item.quantity } }
-          });
-        }
-        return await tx.order.update({
-          where: { id },
+        const transitioned = await tx.order.updateMany({
+          where: { id, orderStatus: order.orderStatus },
           data: { orderStatus: nextStatus }
         });
+        if (transitioned.count !== 1) {
+          throw new AppError("Order status changed concurrently; please refresh and try again.", 409);
+        }
+        if (shouldRestoreStock) {
+          for (const item of items) {
+            if (item.product?.format !== ProductFormat.DIGITAL) {
+              await tx.product.update({
+                where: { id: item.productId },
+                data: { stock: { increment: item.quantity } }
+              });
+            }
+          }
+        }
+        return await tx.order.findUnique({ where: { id } });
       });
     } else {
       const updateData: any = { orderStatus: nextStatus };
@@ -1576,32 +1722,55 @@ export class ShopService {
   }
 
   static async handleWebhook(body: string, signature: string) {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) {
+      throw new AppError("Razorpay webhook secret is not configured.", 500);
+    }
     const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET || "")
+      .createHmac("sha256", env.RAZORPAY_WEBHOOK_SECRET)
       .update(body)
       .digest("hex");
 
-    if (expectedSignature !== signature) {
-      throw new Error("Invalid webhook signature");
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(signature || ""), "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
+      throw new AppError("Invalid webhook signature", 401);
     }
 
     const event = JSON.parse(body);
 
     if (event.event === "order.paid") {
       const { id: razorpayOrderId } = event.payload.order.entity;
-      const { id: razorpayPaymentId } = event.payload.payment.entity;
+      const paymentEntity = event.payload.payment.entity;
+      const { id: razorpayPaymentId, amount: paidAmountPaise, currency: paidCurrency } = paymentEntity;
+
+      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
+      if (order) {
+        const expectedPaise = Math.round(Number(order.totalAmount) * 100);
+        const expectedCurrency = String(order.currency || "INR").toUpperCase();
+        if (
+          paidAmountPaise !== undefined &&
+          (Number(paidAmountPaise) !== expectedPaise ||
+            (paidCurrency && String(paidCurrency).toUpperCase() !== expectedCurrency))
+        ) {
+          logger.error(
+            { orderId: order.id, razorpayOrderId, paidAmountPaise, expectedPaise, paidCurrency, expectedCurrency },
+            "[RAZORPAY_WEBHOOK] Captured amount/currency mismatch; refusing auto-fulfillment"
+          );
+          return { received: true, mismatch: true };
+        }
+      }
 
       await this.completeOrder(razorpayOrderId, razorpayPaymentId);
     } else if (event.event === "payment.failed") {
       const { order_id: razorpayOrderId } = event.payload.payment.entity;
 
-      const order = await prisma.order.findUnique({ where: { razorpayOrderId } });
-      if (order) {
-        await prisma.order.update({
-          where: { razorpayOrderId },
-          data: { paymentStatus: PaymentStatus.FAILED }
-        });
-      }
+      await prisma.order.updateMany({
+        where: {
+          razorpayOrderId,
+          paymentStatus: { not: PaymentStatus.COMPLETED },
+        },
+        data: { paymentStatus: PaymentStatus.FAILED },
+      });
     }
 
     return { received: true };
@@ -1642,7 +1811,7 @@ export class ShopService {
         await prisma.order.updateMany({
           where: {
             OR: syncConditions,
-            userId: { not: userId }
+            userId: null,
           },
           data: {
             userId
@@ -1680,40 +1849,46 @@ export class ShopService {
   }
 
   static async adminCreateCoupon(data: any) {
-    return prisma.discountCoupon.create({
+    const coupon = await prisma.discountCoupon.create({
       data: {
-        code: data.code,
+        code: String(data.code || "").trim().toUpperCase(),
         type: data.type,
         value: Number(data.value),
-        minOrderAmount: Number(data.minOrderAmount ?? 0),
-        maxDiscount: data.maxDiscount ? Number(data.maxDiscount) : null,
+        minOrderAmount: Math.max(0, Number(data.minOrderAmount ?? 0)),
+        maxDiscount: data.maxDiscount ? Math.max(0, Number(data.maxDiscount)) : null,
         expiryDate: data.expiryDate ? new Date(data.expiryDate) : null,
-        usageLimit: Number(data.usageLimit ?? 100),
+        usageLimit: Math.max(1, Number(data.usageLimit ?? 100)),
         isActive: data.isActive ?? true,
       }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminUpdateCoupon(id: string, data: any) {
-    return prisma.discountCoupon.update({
+    const coupon = await prisma.discountCoupon.update({
       where: { id },
       data: {
-        code: data.code,
+        code: data.code !== undefined ? String(data.code).trim().toUpperCase() : undefined,
         type: data.type,
         value: data.value !== undefined ? Number(data.value) : undefined,
-        minOrderAmount: data.minOrderAmount !== undefined ? Number(data.minOrderAmount) : undefined,
-        maxDiscount: data.maxDiscount !== undefined ? (data.maxDiscount ? Number(data.maxDiscount) : null) : undefined,
+        minOrderAmount: data.minOrderAmount !== undefined ? Math.max(0, Number(data.minOrderAmount)) : undefined,
+        maxDiscount: data.maxDiscount !== undefined ? (data.maxDiscount ? Math.max(0, Number(data.maxDiscount)) : null) : undefined,
         expiryDate: data.expiryDate !== undefined ? (data.expiryDate ? new Date(data.expiryDate) : null) : undefined,
-        usageLimit: data.usageLimit !== undefined ? Number(data.usageLimit) : undefined,
+        usageLimit: data.usageLimit !== undefined ? Math.max(1, Number(data.usageLimit)) : undefined,
         isActive: data.isActive !== undefined ? data.isActive : undefined,
       }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminDeleteCoupon(id: string) {
-    return prisma.discountCoupon.delete({
+    const coupon = await prisma.discountCoupon.delete({
       where: { id }
     });
+    invalidateShopCache();
+    return coupon;
   }
 
   static async adminGetRazorpayTransactions(options: { skip?: number; count?: number; from?: number; to?: number }) {
@@ -1787,7 +1962,7 @@ export class ShopService {
         ? (order.paypalOrderId || order.paypalCaptureId ? "PayPal (Online)" : "Online Payment")
         : (order.paymentMethod || "Online Payment");
 
-      const bookTitle = (order.items || []).map((i: any) => i.product?.title || "Infano Care Product").join(", ");
+      const productTitle = (order.items || []).map((i: any) => i.product?.title || "Infano Care Product").join(", ");
       const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
       const hasDigitalItems = (order.items || []).some((i: any) => {
         const fmt = i.product?.format;
@@ -1821,7 +1996,7 @@ export class ShopService {
           total: `${sym}${order.totalAmount}`,
           trackOrderUrl: "https://infano.care/store/track",
           viewOrderUrl,
-          bookTitle,
+          productTitle,
           hasPhysicalItems,
           hasDigitalItems,
         },

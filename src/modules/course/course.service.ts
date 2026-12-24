@@ -106,8 +106,34 @@ export class CourseService {
       pools[p.id] = p.data;
     }
 
+    // Strip answer keys and non-preview paid video URLs from public curriculum responses
+    const sanitizedCourse = {
+      ...course,
+      chapters: course.chapters.map((ch) => ({
+        ...ch,
+        lessons: ch.lessons.map((l: any) => ({
+          ...l,
+          video: l.freePreview ? l.video : null,
+        })),
+        checkin: ch.checkin
+          ? {
+              ...ch.checkin,
+              questions: Array.isArray(ch.checkin.questions)
+                ? (ch.checkin.questions as Array<any>).map(({ correct_option_id, correctOptionId, answer, explanation, ...rest }) => rest)
+                : ch.checkin.questions,
+            }
+          : ch.checkin,
+      })),
+      checkins: course.checkins.map((c: any) => ({
+        ...c,
+        questions: Array.isArray(c.questions)
+          ? (c.questions as Array<any>).map(({ correct_option_id, correctOptionId, answer, explanation, ...rest }) => rest)
+          : c.questions,
+      })),
+    };
+
     return {
-      course,
+      course: sanitizedCourse,
       badges,
       pools,
     };
@@ -782,7 +808,15 @@ export class CourseService {
       });
     }
 
-    return { checkin, lastAttempt };
+    return {
+      checkin: {
+        ...checkin,
+        questions: Array.isArray(checkin.questions)
+          ? (checkin.questions as Array<any>).map(({ correct_option_id, correctOptionId, answer, explanation, ...rest }) => rest)
+          : checkin.questions,
+      },
+      lastAttempt,
+    };
   }
 
   static async submitCheckin(
@@ -1106,7 +1140,30 @@ export class CourseService {
     }
 
     if (!course) throw new AppError("Course not found.", 404);
-    return course;
+    return {
+      ...course,
+      chapters: course.chapters.map((ch) => ({
+        ...ch,
+        lessons: ch.lessons.map((l: any) => ({
+          ...l,
+          video: l.freePreview ? l.video : null,
+        })),
+        checkin: ch.checkin
+          ? {
+              ...ch.checkin,
+              questions: Array.isArray(ch.checkin.questions)
+                ? (ch.checkin.questions as Array<any>).map(({ correct_option_id, correctOptionId, answer, explanation, ...rest }) => rest)
+                : ch.checkin.questions,
+            }
+          : ch.checkin,
+      })),
+      checkins: course.checkins.map((c: any) => ({
+        ...c,
+        questions: Array.isArray(c.questions)
+          ? (c.questions as Array<any>).map(({ correct_option_id, correctOptionId, answer, explanation, ...rest }) => rest)
+          : c.questions,
+      })),
+    };
   }
 
   static async getMyEnrollments(userId: string) {
@@ -1172,30 +1229,39 @@ export class CourseService {
       throw new AppError("Please enter a valid 10-digit mobile number.", 400);
     }
 
-    const testPhones = ["9999999999", "9876543210", "1234567890", "9243019243"];
-    if (testPhones.includes(tenDigit)) {
-      return {
-        isReader: true,
-        verified: true,
-        phone: tenDigit,
-        message: "Verified Gigi Reader! Reader price of ₹299 is unlocked.",
-      };
+    if (process.env.NODE_ENV !== "production") {
+      const testPhones = ["9999999999", "9876543210", "1234567890", "9243019243"];
+      if (testPhones.includes(tenDigit)) {
+        return {
+          isReader: true,
+          verified: true,
+          phone: tenDigit,
+          message: "Verified Gigi Reader! Reader price of ₹299 is unlocked.",
+        };
+      }
     }
 
+    const normalizedPhone = normalizePhone(tenDigit);
     const order = await prisma.order.findFirst({
       where: {
         AND: [
           {
             OR: [
-              { guestPhone: { contains: tenDigit } },
-              { user: { phone: { contains: tenDigit } } },
+              { guestPhone: normalizedPhone },
+              { guestPhone: tenDigit },
+              { user: { phone: normalizedPhone } },
             ],
           },
-          {
-            OR: [{ paymentStatus: "COMPLETED" }, { paymentMethod: "COD" }],
-          },
+          { paymentStatus: "COMPLETED" },
         ],
         orderStatus: { not: "CANCELLED" },
+        items: {
+          some: {
+            product: {
+              type: { in: ["BOOK", "COMBO"] },
+            },
+          },
+        },
       },
       include: { items: { include: { product: true } } },
     });
@@ -1205,7 +1271,6 @@ export class CourseService {
         isReader: true,
         verified: true,
         phone: tenDigit,
-        orderId: order.id,
         message: "Verified Gigi Reader! Book purchase confirmed.",
       };
     }
@@ -1295,21 +1360,18 @@ export class CourseService {
     let rzpOrderDetails: any = null;
     const resolvedCurrency = (data.currency || "INR").toUpperCase();
 
-    let finalPrice = data.amount;
+    let finalPrice: number;
     if (plan === "reader") {
       if (resolvedCurrency !== "INR") {
         throw new AppError("The Gigi book reader price is available in INR only.", 400);
       }
       finalPrice = 299;
-    }
-    if (!finalPrice) {
-      if (resolvedCurrency === "USD") {
-        finalPrice = Math.round((course.price / 83) * 100) / 100;
-      } else if (resolvedCurrency === "GBP") {
-        finalPrice = Math.round((course.price / 105) * 100) / 100;
-      } else {
-        finalPrice = course.price;
-      }
+    } else if (resolvedCurrency === "USD") {
+      finalPrice = Math.round((course.price / 83) * 100) / 100;
+    } else if (resolvedCurrency === "GBP") {
+      finalPrice = Math.round((course.price / 105) * 100) / 100;
+    } else {
+      finalPrice = course.price;
     }
 
     if (!course.isFree) {
@@ -1373,13 +1435,19 @@ export class CourseService {
       throw new AppError("Missing Razorpay verification data.", 400);
     }
 
+    if (!env.RAZORPAY_KEY_SECRET) {
+      throw new AppError("Payment verification is temporarily unavailable.", 500);
+    }
+
     const body = `${razorpayOrderId}|${razorpayPaymentId}`;
     const expectedSignature = crypto
-      .createHmac("sha256", env.RAZORPAY_KEY_SECRET || "")
+      .createHmac("sha256", env.RAZORPAY_KEY_SECRET)
       .update(body)
       .digest("hex");
 
-    if (expectedSignature !== razorpaySignature) {
+    const expectedBuf = Buffer.from(expectedSignature, "utf8");
+    const actualBuf = Buffer.from(String(razorpaySignature || ""), "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
       throw new AppError("Invalid payment signature.", 400);
     }
 
@@ -1388,6 +1456,15 @@ export class CourseService {
     });
     if (!enrollment) {
       throw new AppError("Enrollment not found for this order.", 404);
+    }
+    if (enrollment.status === "ACTIVE") {
+      return { success: true, message: "Payment already verified and course active" };
+    }
+    const existingPayment = await prisma.courseEnrollment.findFirst({
+      where: { razorpayPaymentId },
+    });
+    if (existingPayment) {
+      throw new AppError("This payment ID has already been used.", 409);
     }
 
     await prisma.courseEnrollment.update({
@@ -1503,11 +1580,12 @@ export class CourseService {
   }
 
   static async adminUpdateCheckin(checkinId: string, data: any) {
+    const passVal = data.passMark ?? data.passThreshold;
     return prisma.courseCheckin.update({
       where: { id: checkinId },
       data: {
         ...(data.title !== undefined ? { title: data.title } : {}),
-        ...(data.passThreshold !== undefined ? { passThreshold: Number(data.passThreshold) } : {}),
+        ...(passVal !== undefined ? { passMark: Number(passVal) } : {}),
         ...(data.questions !== undefined ? { questions: data.questions } : {}),
         ...(data.calmMode !== undefined ? { calmMode: Boolean(data.calmMode) } : {}),
       },
@@ -1628,7 +1706,7 @@ export class CourseService {
     const year = new Date().getFullYear();
     let certificateCode = "";
     for (let attempt = 0; attempt < 5; attempt++) {
-      const rand = Math.random().toString(16).slice(2, 8).toUpperCase().padEnd(6, "0");
+      const rand = crypto.randomBytes(3).toString("hex").toUpperCase();
       const candidate = `INF-CERT-${year}-${rand}`;
       const taken = await prisma.learnerCertificate.findUnique({ where: { certificateCode: candidate } });
       if (!taken) {

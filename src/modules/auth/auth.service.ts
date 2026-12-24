@@ -338,7 +338,7 @@ export class AuthService {
       await prisma.order.updateMany({
         where: {
           ...orderPhoneWhere,
-          userId: { not: finalUser.id }
+          userId: null,
         },
         data: {
           userId: finalUser.id
@@ -420,13 +420,20 @@ export class AuthService {
     logger.info({ email: finalEmail }, "[AUTH] verifyEmailOtp request received");
 
     const storedHash = await redis.get(`otp:email:${finalEmail}`);
+    const emailFailKey = `otp:email:fail:${finalEmail}`;
     if (!storedHash || storedHash !== hashOtp(otp)) {
-      if (process.env.SMS_PROVIDER !== "mock" || otp !== "1234") {
+      const fails = await redis.incr(emailFailKey);
+      if (fails === 1) await redis.expire(emailFailKey, OTP_RATE_WINDOW_SEC);
+      if (fails >= 5) {
+        await redis.del(`otp:email:${finalEmail}`);
+        throw new AppError("Too many invalid attempts. Please request a new code.", 429);
+      }
+      if (process.env.NODE_ENV === "production" || process.env.SMS_PROVIDER !== "mock" || otp !== "1234") {
         throw new AppError("Invalid or expired verification code. Please try again.", 400);
       }
     }
 
-    await redis.del(`otp:email:${finalEmail}`);
+    await redis.del(`otp:email:${finalEmail}`, emailFailKey);
 
     const user = await prisma.user.findFirst({
       where: { email: finalEmail },
@@ -476,7 +483,7 @@ export class AuthService {
       await prisma.order.updateMany({
         where: {
           guestEmail: finalEmail,
-          userId: { not: finalUser.id }
+          userId: null,
         },
         data: {
           userId: finalUser.id
@@ -747,8 +754,7 @@ export class AuthService {
 
     return {
       success: true,
-      tempPassword: rawTempPassword,
-      message: "A new temporary password has been generated successfully.",
+      message: "If a matching pending coordinator account exists, new temporary credentials have been sent via email/SMS.",
     };
   }
 
@@ -757,28 +763,45 @@ export class AuthService {
    */
   static async verifyOtpOnly(phone: string, otp: string): Promise<void> {
     const finalPhone = normalizePhone(phone);
-    const isTest = (await prisma.user.findUnique({ where: { phone: finalPhone }, select: { isTestNumber: true } }))?.isTestNumber === true;
+    const failKey = `otp:fail:${finalPhone}`;
+    const isTest =
+      process.env.NODE_ENV !== "production" &&
+      (await prisma.user.findUnique({ where: { phone: finalPhone }, select: { isTestNumber: true } }))?.isTestNumber === true;
 
-    if (isTest) return; // Test numbers bypass OTP
+    if (isTest) return; // Test numbers bypass OTP only outside production
 
     if (process.env.SMS_PROVIDER === "mock") {
       const storedHash = await redis.get(`otp:${finalPhone}`);
       if (!storedHash || storedHash !== hashOtp(otp)) {
+        const fails = await redis.incr(failKey);
+        if (fails === 1) await redis.expire(failKey, OTP_RATE_WINDOW_SEC);
+        if (fails >= 5) {
+          await redis.del(`otp:${finalPhone}`);
+          throw new AppError("Too many invalid attempts. Please request a new code.", 429);
+        }
         throw new AppError("Invalid or expired verification code.", 400);
       }
     } else {
-      const apiKey = process.env.TWOFACTOR_API_KEY || "29813cba-6fdc-11ef-8b17-0200cd936042";
+      const apiKey = process.env.TWOFACTOR_API_KEY;
+      if (!apiKey) {
+        throw new AppError("SMS verification service is not configured.", 500);
+      }
       const mobile = finalPhone.replace("+", "");
       const encodedPhone = encodeURIComponent(mobile);
       const verifyUrl = `https://2factor.in/API/V1/${apiKey}/SMS/VERIFY3/${encodedPhone}/${otp}`;
       const res = await fetch(verifyUrl);
       const data = await res.json() as any;
       if (data.Status !== "Success") {
+        const fails = await redis.incr(failKey);
+        if (fails === 1) await redis.expire(failKey, OTP_RATE_WINDOW_SEC);
+        if (fails >= 5) {
+          throw new AppError("Too many invalid attempts. Please request a new code.", 429);
+        }
         throw new AppError("Invalid or expired verification code.", 400);
       }
     }
 
-    await redis.del(`otp:${finalPhone}`);
+    await redis.del(`otp:${finalPhone}`, failKey);
   }
 
   /**

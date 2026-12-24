@@ -1,12 +1,25 @@
 import { Router } from "express";
 import { ExpertController } from "./expert.controller.js";
 import { authenticate } from "../../common/middleware/auth.js";
-
+import { prisma } from "../../db/client.js";
+import { AppError } from "../../common/middleware/errorHandler.js";
 
 const router = Router();
 
 router.use(authenticate);
-// router.use(requireRole(["EXPERT", "ADMIN"])); // Optional, depending on strictness
+router.use(async (req, _res, next) => {
+  try {
+    const userId = (req as any).userId || (req as any).user?.id;
+    if (!userId) return next(new AppError("Authentication required", 401));
+    const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+    if (!user || (user.role !== "EXPERT" && user.role !== "ADMIN")) {
+      return next(new AppError("Forbidden: Expert or Admin access required", 403));
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 router.get("/calendar", ExpertController.getCalendarSettings);
 router.put("/calendar", ExpertController.updateCalendarSettings);

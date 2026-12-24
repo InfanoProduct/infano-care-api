@@ -139,7 +139,7 @@ router.get("/approve", async (req: Request, res: Response, next: NextFunction) =
         <div class="card">
           <div class="icon">⚠️</div>
           <h1>Link Expired or Already Used</h1>
-          <p>${e.message || "This approval link is invalid or has already been used."}</p>
+          <p>${String(e.message || "This approval link is invalid or has already been used.").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] || c))}</p>
         </div>
       </body>
       </html>

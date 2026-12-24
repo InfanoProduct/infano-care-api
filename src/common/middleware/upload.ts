@@ -5,55 +5,68 @@ import { v4 as uuidv4 } from 'uuid';
 import { AppError } from './errorHandler.js';
 
 // Ensure upload directory exists
-const uploadDir = 'uploads';
+const uploadDir = path.resolve('uploads');
 if (!fs.existsSync(uploadDir)) {
   fs.mkdirSync(uploadDir, { recursive: true });
 }
 
+const ALLOWED_FOLDERS = new Set([
+  '',
+  'assets',
+  'avatars',
+  'blogs',
+  'books',
+  'courses',
+  'ebooks',
+  'media',
+  'products',
+  'schools',
+  'support',
+  'temp',
+]);
+
+function resolveSafeFolder(rawFolder: unknown): string {
+  const folder = typeof rawFolder === 'string' ? rawFolder.trim().toLowerCase() : '';
+  if (!ALLOWED_FOLDERS.has(folder)) {
+    throw new AppError('Invalid upload folder', 400);
+  }
+  const targetDir = path.resolve(uploadDir, folder);
+  if (targetDir !== uploadDir && !targetDir.startsWith(uploadDir + path.sep)) {
+    throw new AppError('Invalid upload path', 400);
+  }
+  return targetDir;
+}
+
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const folder = (req.query.folder as string) || '';
-    const targetDir = path.join(uploadDir, folder);
-    
-    if (!fs.existsSync(targetDir)) {
-      fs.mkdirSync(targetDir, { recursive: true });
+  destination: (req, _file, cb) => {
+    try {
+      const targetDir = resolveSafeFolder(req.query.folder);
+      if (!fs.existsSync(targetDir)) {
+        fs.mkdirSync(targetDir, { recursive: true });
+      }
+      cb(null, targetDir);
+    } catch (err) {
+      cb(err as Error, uploadDir);
     }
-    
-    cb(null, targetDir);
   },
-  filename: (req, file, cb) => {
-    const folder = (req.query.folder as string) || '';
-    const ext = path.extname(file.originalname);
-    const originalName = path.basename(file.originalname, ext);
-    // Sanitize the original name: replace spaces and special characters with dashes
-    const sanitized = originalName
-      .replace(/[^a-zA-Z0-9-_]/g, '-')
-      .replace(/-+/g, '-')
-      .replace(/^-+|-+$/g, '');
-
-    const base = sanitized || 'file';
-    if (folder === 'assets') {
-      cb(null, `${base}${ext}`);
-      return;
-    }
-
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const filename = `${base}-${uniqueSuffix}${ext}`;
-
+  filename: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const filename = `${uuidv4()}${ext}`;
     cb(null, filename);
   },
 });
 
-const fileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-  const allowedTypes = /jpeg|jpg|png|gif|webp|mp4|mov|avi|mkv|m4a|mp3|wav|aac|ogg|webm|mpeg|audio|video|pdf/;
-  const extname = allowedTypes.test(path.extname(file.originalname).toLowerCase());
-  const mimetype = allowedTypes.test(file.mimetype);
+const ALLOWED_EXT_REGEX = /^\.(jpe?g|png|gif|webp|mp4|mov|avi|mkv|m4a|mp3|wav|aac|ogg|webm|pdf)$/;
+const ALLOWED_MIME_REGEX = /^(image\/(jpeg|jpg|png|gif|webp)|video\/(mp4|quicktime|x-msvideo|x-matroska|webm)|audio\/(mpeg|mp4|x-m4a|wav|aac|ogg|webm)|application\/pdf)$/;
 
-  if (extname || mimetype) {
+const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
+  const ext = path.extname(file.originalname).toLowerCase();
+  const mime = (file.mimetype || '').toLowerCase();
+
+  if (ALLOWED_EXT_REGEX.test(ext) && ALLOWED_MIME_REGEX.test(mime)) {
     return cb(null, true);
-  } else {
-    cb(new Error('Only images, audio, video, and PDF files are allowed'));
   }
+  cb(new Error('Only images, audio, video, and PDF files are allowed'));
 };
 
 

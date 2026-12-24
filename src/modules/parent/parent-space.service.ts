@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { phonesMatch } from "../../common/utils/phone.js";
@@ -7,7 +8,7 @@ function generateRef(prefix: string): string {
   const now = new Date();
   const yy = String(now.getFullYear()).slice(-2);
   const mm = String(now.getMonth() + 1).padStart(2, "0");
-  const rand = String(Math.floor(1000 + Math.random() * 9000));
+  const rand = String(crypto.randomInt(1000, 10000));
   return `${prefix}-${yy}${mm}-${rand}`;
 }
 

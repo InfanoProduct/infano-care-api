@@ -20,9 +20,11 @@ export class JournalController {
     try {
       const userId = req.user?.id || req.userId;
       const { page, limit, mode, from, to } = req.query as Record<string, string>;
+      const parsedPage = page ? parseInt(page, 10) : NaN;
+      const parsedLimit = limit ? parseInt(limit, 10) : NaN;
       const result = await JournalService.listEntries(userId, {
-        page: page ? parseInt(page) : undefined,
-        limit: limit ? parseInt(limit) : undefined,
+        page: Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : undefined,
+        limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? Math.min(parsedLimit, 50) : undefined,
         mode,
         from,
         to,
@@ -113,7 +115,8 @@ export class JournalController {
   static async getMoodWeather(req: any, res: Response) {
     try {
       const userId = req.user?.id || req.userId;
-      const months = req.query.months ? parseInt(req.query.months) : 3;
+      const parsedMonths = req.query.months ? parseInt(String(req.query.months), 10) : NaN;
+      const months = Number.isFinite(parsedMonths) && parsedMonths > 0 ? Math.min(parsedMonths, 24) : 3;
       const heatmap = await JournalService.getMoodWeather(userId, months);
       res.json({ success: true, data: heatmap });
     } catch (e: any) {
