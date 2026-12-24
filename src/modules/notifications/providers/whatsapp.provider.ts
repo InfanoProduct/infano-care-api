@@ -188,6 +188,22 @@ class WhatsAppProviderImpl {
         logger.warn({ event: payload.event, warning: evtData.warning }, "[WHATSAPP] Konnectly event warning");
       }
 
+      if (evtData?.flows_started === 0) {
+        const reason = evtData.warning
+          ? `Konnectly started 0 flows for "${payload.event}": ${evtData.warning}`
+          : `Konnectly started 0 flows for "${payload.event}" (check that an active flow is subscribed to this event)`;
+        logger.error(
+          { eventId: evtData?.id, event: payload.event, warning: evtData?.warning },
+          "[WHATSAPP] Konnectly event triggered 0 flows"
+        );
+        return {
+          success: false,
+          providerMessageId: evtData?.id,
+          error: reason,
+          retryable: false,
+        };
+      }
+
       logger.info(
         { eventId: evtData?.id, event: payload.event, flowsStarted: evtData?.flows_started },
         "[WHATSAPP] Konnectly event triggered"
