@@ -414,7 +414,16 @@ export class CourseService {
     const lesson = await prisma.courseLesson.findUnique({
       where: { id: lessonId },
       include: {
-        chapter: true,
+        chapter: {
+          include: {
+            course: {
+              select: {
+                videoLanguage: true,
+                captionLanguage: true,
+              },
+            },
+          },
+        },
         activity: true,
       },
     });
