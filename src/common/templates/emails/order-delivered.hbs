@@ -44,7 +44,7 @@
         <tr>
           <td width="52" valign="middle">
             {{#if this.image_url}}
-              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" height="50" style="display:block; width:40px; height:50px; border-radius:6px; object-fit:cover;">
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" style="display:block; width:40px; height:auto; max-height:56px; border-radius:6px; border:0;">
             {{else}}
               <div style="width:40px; height:50px; border-radius:6px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
             {{/if}}
@@ -71,7 +71,7 @@
 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
   <tr>
     <td>
-      <a href="https://infano.care/dashboard" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+      <a href="{{#if view_order_url}}{{view_order_url}}{{else}}https://infano.care/dashboard/parent/orders{{/if}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
         Open my dashboard
       </a>
     </td>
