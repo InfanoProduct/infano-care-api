@@ -259,12 +259,26 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
   const phone = event.recipient.phone?.trim();
   if (!phone) return null;
 
+  const isTransactionalOrder =
+    event.type === "ORDER_PLACED" ||
+    event.type === "ORDER_SHIPPED" ||
+    event.type === "ORDER_OUT_FOR_DELIVERY" ||
+    event.type === "ORDER_DELIVERED";
+
   const base = {
     phone,
     country: event.recipient.country,
     name: event.recipient.name,
     email: event.recipient.email,
     eventId: event.idempotencyKey ? `${event.idempotencyKey}:WHATSAPP` : undefined,
+    ...(isTransactionalOrder
+      ? {
+          optIn: {
+            source: "checkout_order_updates",
+            wording: "Receive transactional order confirmation and shipping updates on WhatsApp.",
+          },
+        }
+      : {}),
   };
 
   switch (event.type) {
