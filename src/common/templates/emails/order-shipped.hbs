@@ -44,10 +44,12 @@
           <td class="em-sub em-line" style="color:#5E5168; padding:10px 0; border-bottom:1px solid #EFE6EA;">Courier</td>
           <td align="right" class="em-ink em-line" style="font-weight:700; color:#2E2240; padding:10px 0; border-bottom:1px solid #EFE6EA;">{{courier_name}}</td>
         </tr>
+        {{#if has_awb}}
         <tr>
           <td class="em-sub em-line" style="color:#5E5168; padding:10px 0; border-bottom:1px solid #EFE6EA;">Tracking ID</td>
           <td align="right" class="em-ink em-line" style="font-family:'Courier New', monospace; font-weight:700; color:#2E2240; padding:10px 0; border-bottom:1px solid #EFE6EA;">{{tracking_id}}</td>
         </tr>
+        {{/if}}
         <tr>
           <td class="em-sub" style="color:#5E5168; padding:10px 0;" valign="top">Delivering to</td>
           <td align="right" class="em-ink" style="font-weight:700; color:#2E2240; padding:10px 0; line-height:1.45;">{{shipping_address.name}}<br>{{shipping_address.full_address}}</td>
@@ -66,7 +68,7 @@
         <tr>
           <td width="52" valign="middle">
             {{#if this.image_url}}
-              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" height="50" style="display:block; width:40px; height:50px; border-radius:6px; object-fit:cover;">
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="40" style="display:block; width:40px; height:auto; max-height:56px; border-radius:6px; border:0;">
             {{else}}
               <div style="width:40px; height:50px; border-radius:6px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
             {{/if}}
@@ -80,13 +82,28 @@
   </tr>
 </table>
 
-<!-- Primary CTA -->
+<!-- Primary & Secondary CTAs -->
 <table role="presentation" cellpadding="0" cellspacing="0" border="0">
   <tr>
-    <td>
-      <a href="{{tracking_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
-        Track shipment
+    {{#if has_awb}}
+    <td style="padding-right:10px; padding-bottom:8px;">
+      <a href="{{tracking_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 26px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15px; text-decoration:none;">
+        Track on Delhivery
       </a>
     </td>
+    {{#if track_order_url}}
+    <td style="padding-bottom:8px;">
+      <a href="{{track_order_url}}" class="em-btn" style="display:inline-block; padding:12px 22px; border-radius:999px; border:2px solid #5A4385; background-color:#FFFFFF; color:#5A4385; font-weight:800; font-size:14.5px; text-decoration:none;">
+        View on dashboard
+      </a>
+    </td>
+    {{/if}}
+    {{else}}
+    <td>
+      <a href="{{#if track_order_url}}{{track_order_url}}{{else}}{{tracking_url}}{{/if}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        Track my order
+      </a>
+    </td>
+    {{/if}}
   </tr>
 </table>

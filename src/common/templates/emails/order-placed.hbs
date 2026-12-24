@@ -56,7 +56,7 @@
         <tr>
           <td width="60" valign="middle">
             {{#if this.image_url}}
-              <img src="{{this.image_url}}" alt="{{this.title}}" width="48" height="60" style="display:block; width:48px; height:60px; border-radius:8px; object-fit:cover;">
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="48" style="display:block; width:48px; height:auto; max-height:64px; border-radius:8px; border:0;">
             {{else}}
               <div style="width:48px; height:60px; border-radius:8px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
             {{/if}}
@@ -153,12 +153,22 @@
 {{/if}}
 
 <!-- Primary CTA -->
-{{#if view_order_url}}
+{{#if has_physical_items}}
+<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
+  <tr>
+    <td>
+      <a href="{{track_order_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
+        Track my order
+      </a>
+    </td>
+  </tr>
+</table>
+{{else if view_order_url}}
 <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-bottom:6px;">
   <tr>
     <td>
       <a href="{{view_order_url}}" class="em-btn em-btn-pri" style="display:inline-block; padding:13px 28px; border-radius:999px; background-color:#5A4385; color:#FFFFFF; font-weight:800; font-size:15.5px; text-decoration:none;">
-        {{#if has_physical_items}}Track my order{{else}}Open my dashboard{{/if}}
+        Open my dashboard
       </a>
     </td>
   </tr>

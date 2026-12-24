@@ -18,7 +18,7 @@
         <tr>
           <td width="56" valign="middle">
             {{#if this.image_url}}
-              <img src="{{this.image_url}}" alt="{{this.title}}" width="44" height="56" style="display:block; width:44px; height:56px; border-radius:8px; object-fit:cover;">
+              <img src="{{this.image_url}}" alt="{{this.title}}" width="44" style="display:block; width:44px; height:auto; max-height:60px; border-radius:8px; border:0;">
             {{else}}
               <div style="width:44px; height:56px; border-radius:8px; background:linear-gradient(160deg,#F4A3B4,#C8B6F5);"></div>
             {{/if}}
