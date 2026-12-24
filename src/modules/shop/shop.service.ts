@@ -1911,6 +1911,50 @@ export class ShopService {
     return this._sendPlacedEmail(order);
   }
 
+  private static readonly EMAIL_PRODUCT_IMAGE_MAP: Record<string, string> = {
+    "girlhood-hernext-foundation": "/email-products/hernext-foundation.jpg",
+    "the-awkward-age-ebook": "/email-products/the-awkward-age.jpg",
+    "the-awkward-age-book": "/email-products/the-awkward-age.jpg",
+    "my-body-my-bubble-ebook": "/email-products/my-body-my-bubble.jpg",
+    "the-awkward-age-workbook": "/email-products/the-awkward-age-workbook.jpg",
+    "complete-growth-bundle": "/email-products/complete-growth-bundle.jpg",
+    "print-reader-bundle": "/email-products/print-reader-bundle.jpg",
+    "digital-starter-bundle": "/email-products/digital-starter-bundle.jpg",
+  };
+
+  private static resolveEmailProductImage(product?: { slug?: string | null; imageUrl?: string | null }): string {
+    const baseUrl = "https://infano.care";
+    const mapped = product?.slug ? this.EMAIL_PRODUCT_IMAGE_MAP[product.slug] : undefined;
+    const raw = mapped || product?.imageUrl || "";
+
+    if (!raw) return `${baseUrl}/Page-1.png`;
+    if (raw.startsWith("http://") || raw.startsWith("https://")) return raw;
+
+    const encodedPath = raw
+      .replace(/^\/+/, "")
+      .split("/")
+      .map(encodeURIComponent)
+      .join("/");
+
+    return `${baseUrl}/${encodedPath}`;
+  }
+
+  private static getPlatformOrderUrl(orderId?: string | null, country?: string | null, currency?: string | null, track = false): string {
+    const isUS = country === "US" || currency === "USD";
+    const isUK = country === "UK" || country === "GB" || currency === "GBP";
+    const prefix = isUS ? "https://infano.care/en-us" : isUK ? "https://infano.care/en-uk" : "https://infano.care";
+    if (!orderId) return `${prefix}/dashboard/parent/orders`;
+    return track
+      ? `${prefix}/dashboard/parent/track/${encodeURIComponent(orderId)}`
+      : `${prefix}/dashboard/parent/orders/${encodeURIComponent(orderId)}`;
+  }
+
+  private static getDelhiveryTrackingUrl(awbNumber?: string | null): string | null {
+    const awb = awbNumber?.trim();
+    if (!awb) return null;
+    return `https://www.delhivery.com/track-v2/package/${encodeURIComponent(awb)}`;
+  }
+
   private static async _sendPlacedEmail(order: any) {
     try {
       const orderDate = new Date(order.createdAt).toLocaleDateString("en-IN", { day: "numeric", month: "long", year: "numeric" });
@@ -1927,12 +1971,7 @@ export class ShopService {
       const sym = this.getCurrencySymbol(order.currency, order.country);
 
       const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.product?.imageUrl || "";
-        if (!imageUrl) {
-          imageUrl = "https://infano.care/Page-1.png";
-        } else if (imageUrl.startsWith("/")) {
-          imageUrl = `https://infano.care${imageUrl}`;
-        }
+        const imageUrl = this.resolveEmailProductImage(i.product);
         const itemPrice = Number(i.price) || 0;
         const qty = Number(i.quantity) || 1;
         const itemTotal = itemPrice * qty;
@@ -1945,13 +1984,8 @@ export class ShopService {
         };
       });
 
-      const isUS = order.country === "US" || order.currency === "USD";
-      const isUK = order.country === "UK" || order.country === "GB" || order.currency === "GBP";
-      const viewOrderUrl = isUS
-        ? "https://infano.care/en-us/login"
-        : isUK
-        ? "https://infano.care/en-uk/login"
-        : "https://infano.care/login";
+      const trackOrderUrl = this.getPlatformOrderUrl(order.id, order.country, order.currency, hasPhysicalItems);
+      const viewOrderUrl = this.getPlatformOrderUrl(order.id, order.country, order.currency, false);
 
       const deliveryChargeNum = Number(order.deliveryCharge) || 0;
       const discountAmountNum = Number(order.discountAmount) || 0;
@@ -1994,7 +2028,7 @@ export class ShopService {
           hasDeliveryCharge: deliveryChargeNum > 0,
           isFreeDelivery: deliveryChargeNum === 0,
           total: `${sym}${order.totalAmount}`,
-          trackOrderUrl: "https://infano.care/store/track",
+          trackOrderUrl,
           viewOrderUrl,
           productTitle,
           hasPhysicalItems,
@@ -2013,30 +2047,21 @@ export class ShopService {
         full_address: `${order.shippingAddress}, ${order.city}, ${order.state} - ${order.pincode}`
       };
 
-      const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.product?.imageUrl || "";
-        if (!imageUrl) {
-          imageUrl = "https://infano.care/Page-1.png";
-        } else if (imageUrl.startsWith("/")) {
-          imageUrl = `https://infano.care${imageUrl}`;
-        }
-        return {
-          title: i.product?.title || "The Awkward Age",
-          quantity: i.quantity,
-          image_url: imageUrl,
-        };
-      });
+      const items = (order.items || []).map((i: any) => ({
+        title: i.product?.title || "The Awkward Age",
+        quantity: i.quantity,
+        image_url: this.resolveEmailProductImage(i.product),
+      }));
 
       const courierName = "Delhivery";
       const deliveryDate = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 
       const awb = order.awbNumber?.trim();
+      const hasAwb = Boolean(awb);
       const formattedOrderId = order.orderNumber || formatOrderCode(order.id) || order.id;
       const displayTrackingId = awb || formattedOrderId;
-      const trackingUrl = awb
-        ? `https://www.delhivery.com/track-v2/package/${awb}`
-        : "https://infano.care/login";
-      const trackOrderUrl = trackingUrl;
+      const trackingUrl = this.getDelhiveryTrackingUrl(awb);
+      const trackOrderUrl = this.getPlatformOrderUrl(order.id, order.country, order.currency, true);
       const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
 
       await NotificationDispatcher.dispatch({
@@ -2054,6 +2079,7 @@ export class ShopService {
           orderId: formattedOrderId,
           courierName,
           trackingId: displayTrackingId,
+          hasAwb,
           deliveryDate,
           shippingAddress: address,
           orderItems: items,
@@ -2089,19 +2115,11 @@ export class ShopService {
 
   private static async _sendDeliveredEmail(order: any) {
     try {
-      const items = (order.items || []).map((i: any) => {
-        let imageUrl = i.product?.imageUrl || "";
-        if (!imageUrl) {
-          imageUrl = "https://infano.care/Page-1.png";
-        } else if (imageUrl.startsWith("/")) {
-          imageUrl = `https://infano.care${imageUrl}`;
-        }
-        return {
-          title: i.product?.title || "The Awkward Age",
-          quantity: i.quantity,
-          image_url: imageUrl,
-        };
-      });
+      const items = (order.items || []).map((i: any) => ({
+        title: i.product?.title || "The Awkward Age",
+        quantity: i.quantity,
+        image_url: this.resolveEmailProductImage(i.product),
+      }));
 
       const deliveryDate = new Date().toLocaleDateString("en-IN", { day: "numeric", month: "short" });
       const emailTo = order.guestEmail && !order.guestEmail.includes("pending_paypal") ? order.guestEmail : null;
@@ -2121,7 +2139,7 @@ export class ShopService {
           orderId: order.orderNumber || formatOrderCode(order.id) || order.id,
           deliveryDate,
           orderItems: items,
-          viewOrderUrl: "https://infano.care/store/track",
+          viewOrderUrl: this.getPlatformOrderUrl(order.id, order.country, order.currency, false),
           exploreUrl: "https://infano.care/explore",
         },
       });

@@ -84,11 +84,12 @@ async function buildEmailPayload(event: NotificationEvent): Promise<SendEmailPay
         order_id: d.orderId,
         courier_name: d.courierName,
         tracking_id: d.trackingId,
+        has_awb: d.hasAwb ?? Boolean(d.trackingUrl),
         delivery_date: d.deliveryDate,
         shipping_address: d.shippingAddress,
         order_items: d.orderItems,
         track_order_url: d.trackOrderUrl,
-        tracking_url: d.trackingUrl,
+        tracking_url: d.trackingUrl || "",
         subject,
         preheaderText,
       });
@@ -296,7 +297,7 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
           parent_name: event.data.parentName || "Customer",
           courier_name: event.data.courierName,
           tracking_id: event.data.trackingId,
-          tracking_url: event.data.trackingUrl || "https://infano.care/login",
+          tracking_url: event.data.trackingUrl || event.data.trackOrderUrl || "https://infano.care/dashboard/parent/orders",
           delivery_date: event.data.deliveryDate,
         },
       };
@@ -319,7 +320,7 @@ function buildKonnectlyEventPayload(event: NotificationEvent): SendWhatsAppEvent
           order_id: event.data.orderId,
           parent_name: event.data.parentName || "Customer",
           delivery_date: event.data.deliveryDate,
-          view_order_url: event.data.viewOrderUrl || "https://infano.care/store/track",
+          view_order_url: event.data.viewOrderUrl || "https://infano.care/dashboard/parent/orders",
         },
       };
 
