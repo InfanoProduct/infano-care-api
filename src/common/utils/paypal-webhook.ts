@@ -18,16 +18,14 @@ export async function verifyPaypalWebhookSignature(
   headers: Record<string, string | string[] | undefined>
 ): Promise<boolean> {
   if (!env.PAYPAL_WEBHOOK_ID) {
-    if (isProd) {
-      logger.error("[PAYPAL_WEBHOOK] PAYPAL_WEBHOOK_ID not set in production — rejecting webhook");
-      return false;
+    if (!isProd && process.env.ALLOW_UNVERIFIED_WEBHOOKS === "true") {
+      logger.warn(
+        "[PAYPAL_WEBHOOK] PAYPAL_WEBHOOK_ID not configured — skipping signature verification (ALLOW_UNVERIFIED_WEBHOOKS=true)."
+      );
+      return true;
     }
-    // Development: skip verification but warn loudly
-    logger.warn(
-      "[PAYPAL_WEBHOOK] PAYPAL_WEBHOOK_ID not configured — skipping signature verification (DEV only). " +
-      "Set PAYPAL_WEBHOOK_ID after registering the webhook URL in PayPal Developer Dashboard."
-    );
-    return true;
+    logger.error("[PAYPAL_WEBHOOK] PAYPAL_WEBHOOK_ID not set — rejecting webhook");
+    return false;
   }
 
   const getHeader = (name: string): string => {

@@ -23,6 +23,22 @@ const otpVerifyLimiter = rateLimit({
   legacyHeaders: false,
 });
 
+const authStrictLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: isProd ? 10 : 50,
+  message: { error: "Too many authentication attempts. Please try again in 15 minutes." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const checkUserLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 30 : 100,
+  message: { error: "Too many requests. Please try again later." },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 /**
  * @openapi
  * tags:
@@ -58,15 +74,15 @@ router.post("/otp/send",          otpLimiter,       AuthController.sendOtp);
 router.post("/otp/verify",        otpVerifyLimiter, AuthController.verifyOtp);
 router.post("/otp/send-email",    otpLimiter,       AuthController.sendEmailOtp);
 router.post("/otp/verify-email",  otpVerifyLimiter, AuthController.verifyEmailOtp);
-router.post("/login",             AuthController.login);
-router.post("/admin/login",       AuthController.adminLogin);
-router.post("/refresh",           AuthController.refresh);
+router.post("/login",             authStrictLimiter, AuthController.login);
+router.post("/admin/login",       authStrictLimiter, AuthController.adminLogin);
+router.post("/refresh",           checkUserLimiter,  AuthController.refresh);
 
-router.post("/check-user",             AuthController.checkUser);
+router.post("/check-user",             checkUserLimiter, AuthController.checkUser);
 router.post("/logout",                 AuthController.logout);
 
-router.post("/coordinator/reset-password", authenticate, AuthController.resetCoordinatorPassword);
-router.post("/admin/reset-password", authenticate, AuthController.resetAdminPassword);
-router.post("/coordinator/request-credentials", AuthController.requestNewCredentials);
+router.post("/coordinator/reset-password", authenticate, authStrictLimiter, AuthController.resetCoordinatorPassword);
+router.post("/admin/reset-password", authenticate, authStrictLimiter, AuthController.resetAdminPassword);
+router.post("/coordinator/request-credentials", authStrictLimiter, AuthController.requestNewCredentials);
 
 export default router;

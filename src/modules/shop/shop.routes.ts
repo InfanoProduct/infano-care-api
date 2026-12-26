@@ -2,6 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { ShopController } from "./shop.controller.js";
 import { validate } from "../../common/middleware/validate.js";
+import { optionalAuthenticate } from "../../common/middleware/auth.js";
 import { requireParentAccess } from "../../common/middleware/parentAccess.js";
 import {
   createOrderSchema,
@@ -133,7 +134,7 @@ router.post("/coupons/validate", couponLimiter, ShopController.validateCoupon);
  *       201:
  *         description: Order created
  */
-router.post("/orders", orderLimiter, validate(createOrderSchema), ShopController.createOrder);
+router.post("/orders", orderLimiter, optionalAuthenticate, validate(createOrderSchema), ShopController.createOrder);
 router.post("/orders/pay-card", orderLimiter, validate(payCardSchema), ShopController.payWithCard);
 
 /**

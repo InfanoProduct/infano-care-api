@@ -3,6 +3,7 @@ import path from "path";
 import cors from "cors";
 import helmet from "helmet";
 import compression from "compression";
+import rateLimit from "express-rate-limit";
 import { pinoHttp } from "pino-http";
 import { env, isProd } from "./config/env.js";
 import { logger } from "./config/logger.js";
@@ -34,6 +35,7 @@ import swaggerUi from "swagger-ui-express";
 import { getSwaggerSpec } from "./config/swagger.js";
 
 import { requestLogger } from "./common/middleware/requestLogger.js";
+import { authenticate } from "./common/middleware/auth.js";
 
 const app = express();
 
@@ -52,7 +54,10 @@ app.use(
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || !isProd || env.ALLOWED_ORIGINS.length === 0) {
+      if (!origin) {
+        return callback(null, true);
+      }
+      if (!isProd && env.ALLOWED_ORIGINS.length === 0) {
         return callback(null, true);
       }
       if (env.ALLOWED_ORIGINS.includes(origin)) {
@@ -63,6 +68,16 @@ app.use(
     credentials: true,
   })
 );
+
+const globalApiLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: isProd ? 500 : 2000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => req.path === "/health" || req.path === "/api/health" || req.path.includes("/webhook"),
+  message: { error: "Too many requests from this IP. Please try again later." },
+});
+app.use(globalApiLimiter);
 // ── Raw-body capture for webhooks ────────────────────────────────────────────
 // IMPORTANT: Must be registered BEFORE express.json() and use exact POST paths
 // so /api/shop/webhook does not swallow /api/shop/webhook/paypal as a prefix.
@@ -142,9 +157,15 @@ app.use("/api/ebooks", ebooksRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/rewards", rewardsRoutes);
 app.use("/api/notifications", notificationsRoutes);
+// Require authentication for private user/paid upload directories
+app.use(
+  ["/uploads/chat", "/uploads/peerline", "/uploads/support", "/uploads/temp", "/uploads/ebooks", "/uploads/books"],
+  authenticate
+);
 app.use(
   "/uploads",
   express.static(path.resolve(process.env.UPLOAD_PATH || "uploads"), {
+    dotfiles: "deny",
     setHeaders: (res) => {
       res.setHeader("X-Content-Type-Options", "nosniff");
     },

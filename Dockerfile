@@ -7,7 +7,7 @@ WORKDIR /app
 COPY package*.json ./
 COPY prisma ./prisma/
 
-RUN npm install
+RUN npm ci
 
 # Copy source code
 COPY . .
@@ -28,13 +28,16 @@ ENV NODE_ENV=production
 # Copy only production dependencies
 COPY package*.json ./
 # Install production dependencies AND the prisma CLI (needed for migrate deploy)
-RUN npm install --omit=dev && npm install prisma
+RUN npm ci --omit=dev && npm install prisma --no-save
 
 # Copy compiled code and prisma from builder
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/prisma ./prisma
 COPY --from=builder /app/node_modules/.prisma ./node_modules/.prisma
 COPY --from=builder /app/src/common/templates ./src/common/templates
+
+RUN mkdir -p /app/uploads && chown -R node:node /app
+USER node
 
 # Expose the API port
 EXPOSE 4000

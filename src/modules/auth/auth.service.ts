@@ -114,8 +114,8 @@ export class AuthService {
     // to allow new users to register.
     logger.debug({ phone: finalPhone, userStatus: user?.accountStatus, isTest: user?.isTestNumber }, "[AUTH] User lookup result");
 
-    // 3. Rule 2: Test Number -> Bypass SMS send and set default OTP to 0000
-    const isTest = user?.isTestNumber === true;
+    // 3. Rule 2: Test Number -> Bypass SMS send and set default OTP to 0000 (non-production only)
+    const isTest = process.env.NODE_ENV !== "production" && user?.isTestNumber === true;
     if (isTest) {
       logger.info({ phone: finalPhone }, "[AUTH] Test number detected - bypassing SMS send, setting default OTP to 0000");
       await redis.setex(`otp:${finalPhone}`, OTP_TTL_SECONDS, hashOtp("0000"));
@@ -227,7 +227,7 @@ export class AuthService {
       }
     });
 
-    const isTest = user?.isTestNumber === true;
+    const isTest = process.env.NODE_ENV !== "production" && user?.isTestNumber === true;
 
     if (!/^\d{4}$/.test(String(otp || "").trim())) {
       throw new AppError("Please enter a valid 4-digit OTP.", 400);
@@ -689,9 +689,12 @@ export class AuthService {
   }
 
   static async resetAdminPassword(userId: string, data: any) {
-    const { newPassword } = data;
-    if (!newPassword || newPassword.length < 6) {
-      throw new AppError("Password must be at least 6 characters.", 400);
+    const { newPassword, currentPassword } = data || {};
+    if (!newPassword || typeof newPassword !== "string" || newPassword.length < 8) {
+      throw new AppError("Password must be at least 8 characters.", 400);
+    }
+    if (newPassword === "Expert@123") {
+      throw new AppError("Please choose a stronger password.", 400);
     }
 
     const user = await prisma.user.findUnique({
@@ -702,7 +705,17 @@ export class AuthService {
       throw new AppError("Invalid user or unauthorized operation.", 403);
     }
 
-    const hashedPassword = await bcrypt.hash(newPassword, 10);
+    // Require currentPassword unless this is a first-time forced setup reset
+    const isFirstTimeSetup =
+      (user.role === "SCHOOL_COORDINATOR" && user.accountStatus === "PENDING_SETUP") ||
+      (user.role === "EXPERT" && user.password && (await bcrypt.compare("Expert@123", user.password)));
+    if (!isFirstTimeSetup) {
+      if (!currentPassword || !user.password || !(await bcrypt.compare(String(currentPassword), user.password))) {
+        throw new AppError("Current password is required and must be correct.", 401);
+      }
+    }
+
+    const hashedPassword = await bcrypt.hash(newPassword, 12);
 
     await prisma.user.update({
       where: { id: userId },
@@ -809,12 +822,20 @@ export class AuthService {
    */
   static async verifyEmailOtpOnly(email: string, otp: string): Promise<void> {
     const finalEmail = email.trim().toLowerCase();
+    const emailFailKey = `otp:email:fail:${finalEmail}`;
     const storedHash = await redis.get(`otp:email:${finalEmail}`);
     if (!storedHash || storedHash !== hashOtp(otp)) {
-      if (process.env.SMS_PROVIDER !== "mock" || otp !== "1234") {
+      const fails = await redis.incr(emailFailKey).catch(() => 1);
+      if (fails === 1) await redis.expire(emailFailKey, OTP_RATE_WINDOW_SEC).catch(() => {});
+      if (fails >= 5) {
+        await redis.del(`otp:email:${finalEmail}`).catch(() => {});
+        throw new AppError("Too many invalid attempts. Please request a new code.", 429);
+      }
+      const allowMock = process.env.NODE_ENV !== "production" && process.env.SMS_PROVIDER === "mock";
+      if (!allowMock || otp !== "1234") {
         throw new AppError("Invalid or expired verification code.", 400);
       }
     }
-    await redis.del(`otp:email:${finalEmail}`);
+    await redis.del(`otp:email:${finalEmail}`, emailFailKey).catch(() => {});
   }
 }

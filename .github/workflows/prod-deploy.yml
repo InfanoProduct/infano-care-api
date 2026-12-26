@@ -42,7 +42,6 @@ jobs:
         port: 22
         source: "docker-compose.prod.yml"
         target: "/data/infano-prod/"
-        debug: true
 
     - name: deploy api to production server
       uses: appleboy/ssh-action@v1.2.0
@@ -51,7 +50,6 @@ jobs:
         username: root
         password: ${{ secrets.PROD_SSH_PASSWORD }}
         port: 22
-        debug: true
         script: |
           echo "${{ secrets.REGISTRY_PWD }}" | docker login registry.infano.care -u "${{ secrets.REGISTRY_UNAME }}" --password-stdin
           docker pull registry.infano.care/infano.api:prod-latest

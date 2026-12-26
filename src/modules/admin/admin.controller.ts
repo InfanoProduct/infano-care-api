@@ -41,8 +41,8 @@ export class AdminController {
 
   static async getUsers(req: Request, res: Response, next: NextFunction) {
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const limit = parseInt(req.query.limit as string) || 20;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const limit = Math.min(Math.max(1, parseInt(req.query.limit as string) || 20), 100);
       const role = req.query.role as string || undefined;
       const accountStatus = req.query.accountStatus as string || undefined;
 
@@ -145,8 +145,8 @@ export class AdminController {
   // Order Management
   static async getOrders(req: Request, res: Response, next: NextFunction) {
     try {
-      const page = parseInt(req.query.page as string) || 1;
-      const limit = parseInt(req.query.limit as string) || 25;
+      const page = Math.max(1, parseInt(req.query.page as string) || 1);
+      const limit = Math.min(Math.max(1, parseInt(req.query.limit as string) || 25), 100);
       
       // Parse isActive query parameter robustly
       let isActive = true;

@@ -75,7 +75,12 @@ export class NotificationsController {
         (req as any).rawBody ?? (typeof req.body === "string" ? req.body : JSON.stringify(req.body ?? {}));
 
       const secret = env.KONNECTLY_WEBHOOK_SECRET || process.env.KONNECTLY_WEBHOOK_SECRET;
-      if (secret) {
+      if (!secret) {
+        if (process.env.NODE_ENV === "production") {
+          logger.error("[KONNECTLY_WEBHOOK] KONNECTLY_WEBHOOK_SECRET is not configured in production");
+          return res.status(500).json({ error: "Webhook verification not configured" });
+        }
+      } else {
         const sigHeader = req.header("x-konnectly-signature") || req.header("X-Konnectly-Signature");
         if (!verifyKonnectlySignature(rawBody, sigHeader, secret)) {
           logger.warn("[KONNECTLY_WEBHOOK] Invalid or stale webhook signature");

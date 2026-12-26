@@ -257,10 +257,11 @@ export class ShopService {
       // Generate order ID
       const orderId = uuidv4();
 
-      // Pre-load already-owned product slugs & prices for logged-in users so bundle upgrades
-      // skip shipping for already-owned physical items and apply pay-the-difference credit.
+      // Pre-load already-owned product slugs & prices ONLY for JWT-authenticated users so bundle upgrades
+      // skip shipping for already-owned physical items and apply pay-the-difference credit without guestPhone spoofing.
+      const isAuthenticatedBuyer = Boolean(data.userId && resolvedUserId === data.userId);
       const ownedSlugPaidMap = new Map<string, number>();
-      if (resolvedUserId) {
+      if (resolvedUserId && isAuthenticatedBuyer) {
         const [pastOrders, pastCourseEnrollments] = await Promise.all([
           tx.order.findMany({
             where: {
