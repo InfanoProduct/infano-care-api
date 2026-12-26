@@ -50,9 +50,13 @@ async function bootstrap() {
     initShopJobs();
 
     // Initialize Socket.io for Real-time Expert Chat
+    const socketOrigins =
+      env.ALLOWED_ORIGINS.length > 0
+        ? env.ALLOWED_ORIGINS
+        : ["https://infano.care", "https://www.infano.care", "https://uat.infano.care", "https://dev.infano.care"];
     const io = new Server(server, {
       cors: {
-        origin: isProd ? env.ALLOWED_ORIGINS : "*",
+        origin: isProd ? socketOrigins : "*",
         methods: ["GET", "POST"],
         credentials: true,
       }
