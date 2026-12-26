@@ -8,6 +8,8 @@ services:
     # Unified environment management via .env file on the VPS
     env_file:
       - .env
+    environment:
+      - APP_ENV=development
     networks:
       - portal_network
     volumes:

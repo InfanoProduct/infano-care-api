@@ -10,6 +10,10 @@ import { logger } from "../../config/logger.js";
 import { normalizePhone } from "../../common/utils/phone.js";
 
 const isProd = process.env.NODE_ENV === "production";
+const isNonProdEnv =
+  process.env.NODE_ENV !== "production" ||
+  process.env.APP_ENV === "development" ||
+  process.env.APP_ENV === "uat";
 const JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || (isProd ? "" : "infano_access_secret_dev");
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || (isProd ? "" : "infano_refresh_secret_dev");
 const JWT_TEMP_SECRET = process.env.JWT_TEMP_SECRET || (isProd ? "" : "infano_temp_secret_dev");
@@ -115,7 +119,7 @@ export class AuthService {
     logger.debug({ phone: finalPhone, userStatus: user?.accountStatus, isTest: user?.isTestNumber }, "[AUTH] User lookup result");
 
     // 3. Rule 2: Test Number -> Bypass SMS send and set default OTP to 0000 (non-production only)
-    const isTest = process.env.NODE_ENV !== "production" && user?.isTestNumber === true;
+    const isTest = isNonProdEnv && user?.isTestNumber === true;
     if (isTest) {
       logger.info({ phone: finalPhone }, "[AUTH] Test number detected - bypassing SMS send, setting default OTP to 0000");
       await redis.setex(`otp:${finalPhone}`, OTP_TTL_SECONDS, hashOtp("0000"));
@@ -227,7 +231,7 @@ export class AuthService {
       }
     });
 
-    const isTest = process.env.NODE_ENV !== "production" && user?.isTestNumber === true;
+    const isTest = isNonProdEnv && user?.isTestNumber === true;
 
     if (!/^\d{4}$/.test(String(otp || "").trim())) {
       throw new AppError("Please enter a valid 4-digit OTP.", 400);
@@ -778,7 +782,7 @@ export class AuthService {
     const finalPhone = normalizePhone(phone);
     const failKey = `otp:fail:${finalPhone}`;
     const isTest =
-      process.env.NODE_ENV !== "production" &&
+      isNonProdEnv &&
       (await prisma.user.findUnique({ where: { phone: finalPhone }, select: { isTestNumber: true } }))?.isTestNumber === true;
 
     if (isTest) return; // Test numbers bypass OTP only outside production
