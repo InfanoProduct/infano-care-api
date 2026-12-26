@@ -615,21 +615,39 @@ export class AdminService {
       whereClause.accountStatus = accountStatus;
     }
 
+    const SAFE_USER_SELECT = {
+      id: true,
+      username: true,
+      phone: true,
+      email: true,
+      parentEmail: true,
+      role: true,
+      accountStatus: true,
+      contentTier: true,
+      onboardingStep: true,
+      onboardingCompletedAt: true,
+      birthMonth: true,
+      birthYear: true,
+      isTestNumber: true,
+      schoolId: true,
+      createdAt: true,
+      updatedAt: true,
+      profile: true,
+      learners: {
+        select: {
+          id: true,
+          name: true,
+          age: true
+        }
+      }
+    } as const;
+
     const [users, total, activeCount, inactiveCount, pendingCount] = await Promise.all([
       prisma.user.findMany({
         where: whereClause,
         skip,
         take: limit,
-        include: {
-          profile: true,
-          learners: {
-            select: {
-              id: true,
-              name: true,
-              age: true
-            }
-          }
-        },
+        select: SAFE_USER_SELECT,
         orderBy: { createdAt: "desc" }
       }),
       prisma.user.count({ where: whereClause }),
@@ -657,7 +675,26 @@ export class AdminService {
   static async getUserById(userId: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      include: { profile: true }
+      select: {
+        id: true,
+        username: true,
+        phone: true,
+        email: true,
+        parentEmail: true,
+        role: true,
+        accountStatus: true,
+        contentTier: true,
+        onboardingStep: true,
+        onboardingCompletedAt: true,
+        birthMonth: true,
+        birthYear: true,
+        ageAtSignup: true,
+        isTestNumber: true,
+        schoolId: true,
+        createdAt: true,
+        updatedAt: true,
+        profile: true,
+      }
     });
     if (!user) throw new Error('User not found');
     return user;
@@ -666,7 +703,24 @@ export class AdminService {
   static async getUserOverview(userId: string) {
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      include: {
+      select: {
+        id: true,
+        username: true,
+        phone: true,
+        email: true,
+        parentEmail: true,
+        role: true,
+        accountStatus: true,
+        contentTier: true,
+        onboardingStep: true,
+        onboardingCompletedAt: true,
+        birthMonth: true,
+        birthYear: true,
+        ageAtSignup: true,
+        isTestNumber: true,
+        schoolId: true,
+        createdAt: true,
+        updatedAt: true,
         profile: true,
         scheduledSessions: {
           include: {

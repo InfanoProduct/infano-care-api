@@ -1,8 +1,29 @@
 import { Request, Response, NextFunction } from "express";
+import { z } from "zod";
 import { UserService } from "./user.service.js";
 import { prisma } from "../../db/client.js";
 import { AppError } from "../../common/middleware/errorHandler.js";
 import { StorageService } from "../../common/utils/storage.js";
+
+const onboardingStepSchema = z.object({
+  step: z.coerce.number().int().min(0).max(20),
+});
+
+const fcmTokenSchema = z.object({
+  fcmToken: z.string().max(500).nullable().optional(),
+});
+
+const updateProfileSchema = z.object({
+  displayName: z.string().trim().min(1).max(100).optional(),
+  email: z.string().trim().email().max(120).or(z.literal("")).nullable().optional(),
+  pronouns: z.string().trim().max(40).optional(),
+  specialisation: z.string().trim().max(200).optional(),
+  consultationPrice: z.coerce.number().nonnegative().nullable().optional(),
+  bio: z.string().trim().max(2000).optional(),
+  dateOfBirth: z.string().optional(),
+  birthMonth: z.coerce.number().int().min(1).max(12).nullable().optional(),
+  birthYear: z.coerce.number().int().min(1900).max(2100).nullable().optional(),
+});
 
 const SAFE_USER_SELECT = {
   id: true,
@@ -106,7 +127,7 @@ export class UserController {
   static async updateOnboardingStep(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).userId || (req as any).user?.id;
-      const { step } = req.body;
+      const { step } = onboardingStepSchema.parse(req.body);
       const user = await prisma.user.update({
         where: { id: userId },
         data: { onboardingStep: step },
@@ -120,19 +141,8 @@ export class UserController {
   static async registerFcmToken(req: Request, res: Response, next: NextFunction) {
     try {
       const userId = (req as any).userId || (req as any).user?.id;
-      const { fcmToken } = req.body;
+      const { fcmToken } = fcmTokenSchema.parse(req.body);
       const tokenValue = (fcmToken === null || fcmToken === undefined || fcmToken === '') ? null : fcmToken;
-
-      if (tokenValue) {
-        // Clear this token from any other users to prevent notification leak on shared devices
-        await prisma.user.updateMany({
-          where: {
-            fcmToken: tokenValue,
-            id: { not: userId }
-          },
-          data: { fcmToken: null }
-        });
-      }
 
       await prisma.user.update({
         where: { id: userId },
@@ -190,7 +200,7 @@ export class UserController {
     try {
       const userId = (req as any).userId || (req as any).user?.id;
       const userRole = (req as any).userRole;
-      const { displayName, email, pronouns, specialisation, consultationPrice, bio, dateOfBirth, birthMonth, birthYear } = req.body;
+      const { displayName, email, pronouns, specialisation, consultationPrice, bio, dateOfBirth, birthMonth, birthYear } = updateProfileSchema.parse(req.body);
 
       let bMonth = birthMonth;
       let bYear = birthYear;
@@ -208,10 +218,10 @@ export class UserController {
         userUpdateData.email = (email === "" || email === null) ? null : email.trim().toLowerCase();
       }
       if (bMonth !== undefined) {
-        userUpdateData.birthMonth = bMonth ? parseInt(bMonth, 10) : null;
+        userUpdateData.birthMonth = bMonth ? Number(bMonth) : null;
       }
       if (bYear !== undefined) {
-        userUpdateData.birthYear = bYear ? parseInt(bYear, 10) : null;
+        userUpdateData.birthYear = bYear ? Number(bYear) : null;
       }
 
       if (Object.keys(userUpdateData).length > 0) {
@@ -229,7 +239,7 @@ export class UserController {
       if (isExpert) {
         if (specialisation !== undefined) profileData.specialisation = specialisation;
         if (consultationPrice !== undefined) {
-          profileData.consultationPrice = consultationPrice ? parseFloat(consultationPrice) : null;
+          profileData.consultationPrice = consultationPrice !== null ? Number(consultationPrice) : null;
         }
         if (bio !== undefined) profileData.bio = bio;
       }

@@ -72,6 +72,19 @@ const fileFilter = (_req: any, file: Express.Multer.File, cb: multer.FileFilterC
 
 export const upload = multer({
   storage,
-  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB limit
+  limits: { fileSize: 200 * 1024 * 1024 }, // 200MB limit for admin/video assets
   fileFilter,
+});
+
+export const uploadAvatar = multer({
+  storage,
+  limits: { fileSize: 5 * 1024 * 1024 }, // 5MB limit for user avatars
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname).toLowerCase();
+    const mime = (file.mimetype || '').toLowerCase();
+    if (/^\.(jpe?g|png|gif|webp)$/.test(ext) && /^image\/(jpeg|jpg|png|gif|webp)$/.test(mime)) {
+      return cb(null, true);
+    }
+    cb(new Error('Only image files (jpg, png, gif, webp) are allowed for avatars'));
+  },
 });

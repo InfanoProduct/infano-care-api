@@ -1,5 +1,5 @@
 import app from "./app.js";
-import { env } from "./config/env.js";
+import { env, isProd } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { prisma } from "./db/client.js";
 import { initTrackerJobs } from "./jobs/tracker.cron.js";
@@ -52,8 +52,9 @@ async function bootstrap() {
     // Initialize Socket.io for Real-time Expert Chat
     const io = new Server(server, {
       cors: {
-        origin: "*",
-        methods: ["GET", "POST"]
+        origin: isProd ? env.ALLOWED_ORIGINS : "*",
+        methods: ["GET", "POST"],
+        credentials: true,
       }
     });
 

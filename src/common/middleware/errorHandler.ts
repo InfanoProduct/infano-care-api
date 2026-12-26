@@ -79,6 +79,6 @@ export const errorHandler = (
 
   res.status(statusCode).json({ 
     error: message,
-    details: err.details
+    ...(process.env.NODE_ENV === "production" ? {} : { details: err.details })
   });
 };

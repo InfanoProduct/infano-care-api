@@ -4,7 +4,7 @@ services:
     container_name: infano-api-uat
     restart: always
     ports:
-      - "8087:4000"
+      - "127.0.0.1:8087:4000"
     # Unified environment management via .env file on the VPS
     env_file:
       - .env
@@ -25,5 +25,4 @@ services:
 
 networks:
   portal_network:
-    external: true
-    name: docker_default
+    name: infano_uat_net
