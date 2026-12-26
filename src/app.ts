@@ -51,6 +51,14 @@ app.use(
     },
   })
 );
+const DEFAULT_INFANO_ORIGINS = [
+  "https://infano.care",
+  "https://www.infano.care",
+  "https://uat.infano.care",
+  "https://dev.infano.care",
+];
+const allowedOrigins = env.ALLOWED_ORIGINS.length > 0 ? env.ALLOWED_ORIGINS : DEFAULT_INFANO_ORIGINS;
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -60,7 +68,7 @@ app.use(
       if (!isProd && env.ALLOWED_ORIGINS.length === 0) {
         return callback(null, true);
       }
-      if (env.ALLOWED_ORIGINS.includes(origin)) {
+      if (allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
       return callback(new Error("CORS origin not allowed"));
