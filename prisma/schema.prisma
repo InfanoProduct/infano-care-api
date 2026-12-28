@@ -2040,3 +2040,96 @@ model GiftCode {
   redeemedAt       DateTime?
   createdAt        DateTime  @default(now())
 }
+
+// ─── Survey Module ───────────────────────────────────────────────────────────
+
+model Survey {
+  id            String           @id @default(uuid())
+  slug          String           @unique
+  title         String
+  subtitle      String?
+  noticeVersion String           @default("pp-consent-v1")
+  isActive      Boolean          @default(true)
+  config        Json             // Dynamic steps, age bands, question bank, channel codes
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+  responses     SurveyResponse[]
+  events        SurveyEvent[]
+}
+
+model SurveyResponse {
+  id              String          @id @default(uuid())
+  responseCode    String          @unique // e.g., PP-26-0412
+  surveyId        String
+  survey          Survey          @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  resumeTokenHash String          @unique
+  channel         String          @default("direct")
+  linkCode        String?
+  ageBand         String?         // "8" | "9" | "10" | "11-12"
+  lastStep        Int             @default(0)
+  deviceType      String?
+  noticeVersion   String          @default("pp-consent-v1")
+  startedAt       DateTime        @default(now())
+  completedAt     DateTime?
+  deletedAt       DateTime?
+  answers         SurveyAnswer[]
+  consents        SurveyConsent[]
+  contact         SurveyContact?
+  events          SurveyEvent[]
+
+  @@index([surveyId, startedAt])
+  @@index([surveyId, ageBand, channel])
+}
+
+model SurveyAnswer {
+  id         String         @id @default(uuid())
+  responseId String
+  response   SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  questionId String         // e.g., Q01..Q19 or custom ID
+  value      Json
+  screenMs   Int?
+  answeredAt DateTime       @default(now())
+
+  @@unique([responseId, questionId])
+  @@index([questionId])
+}
+
+model SurveyConsent {
+  id            String         @id @default(uuid())
+  responseId    String
+  response      SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  type          String         // adult | research | call | updates
+  granted       Boolean
+  noticeVersion String         @default("pp-consent-v1")
+  grantedAt     DateTime       @default(now())
+  withdrawnAt   DateTime?
+
+  @@unique([responseId, type])
+}
+
+model SurveyContact {
+  id             String         @id @default(uuid())
+  responseId     String         @unique
+  response       SurveyResponse @relation(fields: [responseId], references: [id], onDelete: Cascade)
+  firstNameEnc   String
+  firstNameIv    String
+  whatsappEnc    String
+  whatsappIv     String
+  callStatus     String         @default("PENDING") // PENDING | SCHEDULED | COMPLETED | CANCELLED
+  deleteAfter    DateTime
+  createdAt      DateTime       @default(now())
+}
+
+model SurveyEvent {
+  id         String          @id @default(uuid())
+  surveyId   String
+  survey     Survey          @relation(fields: [surveyId], references: [id], onDelete: Cascade)
+  responseId String?
+  response   SurveyResponse? @relation(fields: [responseId], references: [id], onDelete: SetNull)
+  event      String          // survey_opened, consent_given, screen_viewed, answer_saved, etc.
+  step       Int?
+  channel    String?
+  at         DateTime        @default(now())
+
+  @@index([surveyId, event, at])
+}
