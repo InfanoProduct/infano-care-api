@@ -31,6 +31,7 @@ import ebooksRoutes from "./modules/ebooks/ebooks.routes.js";
 import supportRoutes from "./modules/support/support.routes.js";
 import rewardsRoutes from "./modules/rewards/rewards.routes.js";
 import notificationsRoutes from "./modules/notifications/notifications.routes.js";
+import surveyRoutes from "./modules/survey/survey.routes.js";
 import swaggerUi from "swagger-ui-express";
 import { getSwaggerSpec } from "./config/swagger.js";
 
@@ -165,6 +166,7 @@ app.use("/api/ebooks", ebooksRoutes);
 app.use("/api/support", supportRoutes);
 app.use("/api/rewards", rewardsRoutes);
 app.use("/api/notifications", notificationsRoutes);
+app.use("/api/surveys", surveyRoutes);
 // Require authentication for private user/paid upload directories
 app.use(
   ["/uploads/chat", "/uploads/peerline", "/uploads/support", "/uploads/temp", "/uploads/ebooks", "/uploads/books"],
